@@ -21,10 +21,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y fp-compiler fp-units-base fp-units-fcl zlib1g-dev
+      - name: Build all targets in parallel
+        run: make -j4 all
       - name: Run Pascal tests
         run: make test
-      - name: Build the CLI and shared library
-        run: make anvil lib
       - name: Run Python binding tests
         env:
           PYTHONPATH: bindings/python

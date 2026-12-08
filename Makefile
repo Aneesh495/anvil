@@ -3,7 +3,7 @@
 
 FPC ?= fpc
 PASCAL_SOURCES := $(shell find src -type f \( -name '*.pas' -o -name '*.inc' \))
-FPC_FLAGS = -O3 -Mobjfpc -Sh -Sc -Cg -FUbuild -FEbin \
+FPC_FLAGS = -O3 -Mobjfpc -Sh -Sc -Cg -FEbin \
             -Isrc/common -Isrc/crypto -Isrc/odb -Isrc/index -Isrc/diff \
             -Isrc/merge -Isrc/ref -Isrc/worktree -Isrc/dag -Isrc/protocol \
             -Isrc/cli -Isrc/lib \
@@ -26,24 +26,24 @@ endif
 all: dirs bin/anvil lib/libanvil.$(DYLIB_EXT) bin/anvil_test bin/anvil_bench
 
 dirs:
-	@mkdir -p build bin lib
+	@mkdir -p build/cli build/lib build/test build/bench bin lib
 
 anvil: bin/anvil
 
 lib: lib/libanvil.$(DYLIB_EXT)
 
 bin/anvil: src/cli/anvil_main.pas $(PASCAL_SOURCES) | dirs
-	$(FPC) $(FPC_FLAGS) -obin/anvil src/cli/anvil_main.pas
+	$(FPC) $(FPC_FLAGS) -FUbuild/cli -obin/anvil src/cli/anvil_main.pas
 
 lib/libanvil.$(DYLIB_EXT): src/lib/libanvil.pas $(PASCAL_SOURCES) | dirs
-	$(FPC) $(FPC_FLAGS) $(FPC_LIB_FLAGS) -olib/libanvil.$(DYLIB_EXT) src/lib/libanvil.pas
+	$(FPC) $(FPC_FLAGS) -FUbuild/lib $(FPC_LIB_FLAGS) -olib/libanvil.$(DYLIB_EXT) src/lib/libanvil.pas
 
 bin/anvil_test: tests/test_runner.pas $(wildcard tests/unit/*.pas) $(wildcard tests/integration/*.pas) $(PASCAL_SOURCES) | dirs
-	$(FPC) $(FPC_FLAGS) -Itests/unit -Itests/integration -Futests/unit -Futests/integration \
+	$(FPC) $(FPC_FLAGS) -FUbuild/test -Itests/unit -Itests/integration -Futests/unit -Futests/integration \
 	      -obin/anvil_test tests/test_runner.pas
 
 bin/anvil_bench: benchmarks/bench_main.pas $(PASCAL_SOURCES) | dirs
-	$(FPC) $(FPC_FLAGS) -Ibenchmarks -Fubenchmarks \
+	$(FPC) $(FPC_FLAGS) -FUbuild/bench -Ibenchmarks -Fubenchmarks \
 	      -obin/anvil_bench benchmarks/bench_main.pas
 
 test: bin/anvil_test
