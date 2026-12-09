@@ -255,6 +255,16 @@ assert not accepted, accepted
                     self.assertEqual(index.read_bytes(), before)
                     self.assertEqual(repo.status().staged_count, 1)
 
+    def test_pathlib_paths_work_for_init_open_and_add(self):
+        root = Path(self.test_dir, "sample repo")
+        with Repository.init(root) as repo:
+            self.assertTrue(repo.status().is_clean)
+            (root / "note.txt").write_text("pathlike test\n", encoding="utf-8")
+            repo.add(Path("note.txt"))
+            self.assertEqual(repo.status().staged_count, 1)
+        with Repository(root) as reopened:
+            self.assertEqual(reopened.status().staged_count, 1)
+
     def test_repo_lifecycle(self):
         # 1. Initialize
         repo = Repository.init(self.test_dir)

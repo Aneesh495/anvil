@@ -9,7 +9,7 @@ Object-oriented repository bindings wrapping the native libanvil shared library.
 import ctypes
 import os
 import sys
-from typing import Optional
+from typing import Optional, Union
 from pyanvil.errors import (
     AnvilError,
     RepositoryNotFoundError,
@@ -104,7 +104,8 @@ def _encode_c_string(value: str) -> bytes:
 class Repository:
     """High-level Python wrapper for an Anvil version control repository."""
 
-    def __init__(self, path: Optional[str] = None):
+    def __init__(self, path: Optional[Union[str, os.PathLike]] = None):
+        path = os.fspath(path) if path is not None else None
         c_path = _encode_c_string(path) if path else None
         self._handle = _lib.anvil_repo_open(c_path)
         if not self._handle:
@@ -124,15 +125,15 @@ class Repository:
             self._handle = None
 
     @classmethod
-    def init(cls, path: str, bare: bool = False) -> "Repository":
+    def init(cls, path: Union[str, os.PathLike], bare: bool = False) -> "Repository":
         """Initialize a new repository at path and return open Repository object."""
-        c_path = _encode_c_string(path)
+        c_path = _encode_c_string(os.fspath(path))
         ret = _lib.anvil_repo_init(c_path, 1 if bare else 0)
         if ret != 0:
             raise AnvilError(f"Failed to initialize repository at {path}, code {ret}")
         return cls(path)
 
-    def add(self, file_path: str):
+    def add(self, file_path: Union[str, os.PathLike]):
         """Stage a file, resolving relative paths from the repository directory."""
         if not self._handle:
             raise AnvilError("Repository handle is closed")
