@@ -142,7 +142,7 @@ begin
   Bytes := ReadBlobBytes(BlobId);
   Dir := ExtractFileDir(FullPath);
   EnsureDirectoryExists(Dir);
-  WriteEntireFile(FullPath, Bytes);
+  WriteWorktreeEntry(FullPath, Bytes, Mode);
 end;
 
 function TCheckoutManager.CheckoutTree(const TargetTreeId: TObjectId; Force: Boolean): TCheckoutResult;

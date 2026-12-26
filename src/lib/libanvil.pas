@@ -141,24 +141,29 @@ var
   FullPath, RelPath: string;
   Data: TByteArray;
   BlobId: TObjectId;
+  Mode: TFileMode;
 begin
   if (Repo = nil) or (FilePath = nil) then Exit(-1);
   Handle := PAnvilRepo(Repo);
 
   FullPath := ExpandFileName(StrPas(FilePath));
-  if not FileExists(FullPath) then Exit(-2);
+  if not PathExistsNoFollow(FullPath) then Exit(-2);
 
   RelPath := MakeRelativePath(Handle^.Ctx.RepoRoot, FullPath);
   { MakeRelativePath leaves outside paths absolute. Reject before reading or staging. }
   if (RelPath = '') or (RelPath[1] = '/') then Exit(-3);
-  Data := ReadEntireFile(FullPath);
+  Mode := WorktreeGitMode(FullPath);
+  if Mode = fmSymlink then
+    Data := ReadSymlinkTargetBytes(FullPath)
+  else
+    Data := ReadEntireFile(FullPath);
   if Length(Data) > 0 then
     BlobId := Handle^.Ctx.ODB.WriteObjectRaw(otBlob, @Data[0], Length(Data))
   else
     BlobId := Handle^.Ctx.ODB.WriteObjectRaw(otBlob, nil, 0);
 
   Handle^.Ctx.Index.RemoveAllStages(RelPath);
-  Handle^.Ctx.Index.AddFile(RelPath, BlobId, fmRegular, Length(Data), 0);
+  Handle^.Ctx.Index.AddFile(RelPath, BlobId, Mode, Length(Data), 0);
   Handle^.Ctx.Index.WriteToFile;
 
   Result := 0;

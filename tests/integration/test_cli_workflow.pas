@@ -15,7 +15,7 @@ unit test_cli_workflow;
 interface
 
 uses
-  SysUtils, Classes,
+  SysUtils, Classes, BaseUnix,
   anvil_types, anvil_errors, anvil_cli_router, anvil_utils,
   anvil_hash, anvil_index, anvil_index_entry, anvil_object, anvil_odb, anvil_ref;
 
@@ -89,7 +89,11 @@ const
   BinaryBlob = 'a'#0'b'#$FF#13#10;
   IgnoredUpdate = 'after'#10;
 var
+<<<<<<< HEAD
   OriginalDir, TestDir, BoundaryDir, SavedIndex, SavedMath, StagedIndex, CommitBefore, ConflictDir, ConflictText: string;
+=======
+  OriginalDir, TestDir, BoundaryDir, SavedIndex, SavedMath, StagedIndex, CommitBefore, ModeDir, StatusText: string;
+>>>>>>> origin/main
   BinaryBlobId, EmptyBlobId, ListingTreeId, IncompleteTreeId, TreeListing, CapturePath, DiffPath, DiffIndex, LogOutput: string;
   BinaryBlobObjectId, EmptyTreeId, MissingTreeId, HeadId: TObjectId;
   Code: Integer;
@@ -697,6 +701,7 @@ begin
     end;
 
 
+<<<<<<< HEAD
     { A conflicted merge writes markers and the other branch's clean changes. }
     ConflictDir := JoinPaths(TestDir, 'conflict-worktree');
     EnsureDirectoryExists(ConflictDir);
@@ -722,6 +727,37 @@ begin
     AssertTrue(Pos('>>>>>>> topic', ConflictText) > 0, 'conflict markers name the merged branch', PassedTests, TotalTests);
     AssertTrue(FileExists(JoinPaths(ConflictDir, 'topic-only.txt')), 'conflicted merge checks out a file added on the other branch', PassedTests, TotalTests);
     AssertTrue(not FileExists(JoinPaths(ConflictDir, 'drop.txt')), 'conflicted merge removes a file deleted on the other branch', PassedTests, TotalTests);
+=======
+    { Executable files and symlinks keep their Git modes through add and checkout. }
+    ModeDir := JoinPaths(TestDir, 'mode-roundtrip');
+    EnsureDirectoryExists(ModeDir);
+    SetCurrentDir(ModeDir);
+    AssertEquals(0, RunCli('init', []), 'init mode roundtrip repository', PassedTests, TotalTests);
+    WriteEntireFileString(JoinPaths(ModeDir, 'run.sh'), '#!/bin/sh'#10'echo hi'#10);
+    fpChmod(PChar(JoinPaths(ModeDir, 'run.sh')), &755);
+    WriteEntireFileString(JoinPaths(ModeDir, 'plain.txt'), 'plain'#10);
+    fpSymlink('plain.txt', PChar(JoinPaths(ModeDir, 'link.txt')));
+    fpSymlink('missing', PChar(JoinPaths(ModeDir, 'dangling')));
+    AssertEquals(0, RunCli('add', ['.']), 'add stages executable files and symlinks', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('commit', ['-m', 'modes']), 'commit records executable files and symlinks', PassedTests, TotalTests);
+    TreeListing := CaptureCliOutput('ls-tree', ['-r', 'HEAD'], JoinPaths(TestDir, 'mode-tree.txt'), Code);
+    AssertEquals(0, Code, 'ls-tree lists committed modes', PassedTests, TotalTests);
+    AssertTrue(Pos('100755 blob ', TreeListing) > 0, 'executable file is stored as 100755', PassedTests, TotalTests);
+    AssertTrue(Pos('120000 blob ', TreeListing) > 0, 'symlink is stored as 120000', PassedTests, TotalTests);
+    AssertTrue(Pos(#9'dangling', TreeListing) > 0, 'add . stages a dangling symlink', PassedTests, TotalTests);
+    AssertTrue(Pos(#9'link.txt', TreeListing) > 0, 'add . stages a symlink to a file', PassedTests, TotalTests);
+    DeleteFile(JoinPaths(ModeDir, 'run.sh'));
+    DeleteFile(JoinPaths(ModeDir, 'plain.txt'));
+    DeleteFile(JoinPaths(ModeDir, 'link.txt'));
+    DeleteFile(JoinPaths(ModeDir, 'dangling'));
+    AssertEquals(0, RunCli('checkout', ['-f', 'main']), 'checkout restores committed modes', PassedTests, TotalTests);
+    AssertTrue(PathIsSymlink(JoinPaths(ModeDir, 'link.txt')), 'checkout restores a file symlink', PassedTests, TotalTests);
+    AssertTrue(PathIsSymlink(JoinPaths(ModeDir, 'dangling')), 'checkout restores a dangling symlink', PassedTests, TotalTests);
+    AssertTrue(WorktreeGitMode(JoinPaths(ModeDir, 'run.sh')) = fmExecutable, 'checkout restores the executable bit', PassedTests, TotalTests);
+    StatusText := CaptureCliOutput('status', ['--short'], JoinPaths(TestDir, 'mode-status.txt'), Code);
+    AssertEquals(0, Code, 'status succeeds after restoring modes', PassedTests, TotalTests);
+    AssertTrue(Trim(StatusText) = '', 'restored executable files and symlinks leave a clean status', PassedTests, TotalTests);
+>>>>>>> origin/main
     SetCurrentDir(TestDir);
 
   finally
