@@ -89,7 +89,7 @@ const
   BinaryBlob = 'a'#0'b'#$FF#13#10;
   IgnoredUpdate = 'after'#10;
 var
-  OriginalDir, TestDir, BoundaryDir, SavedIndex, SavedMath, StagedIndex, CommitBefore, ConflictDir, ConflictText, ModeDir, StatusText: string;
+  OriginalDir, TestDir, BoundaryDir, SavedIndex, SavedMath, StagedIndex, CommitBefore, ConflictDir, ConflictText, ModeDir, StatusText, PickDir, TopicId: string;
   BinaryBlobId, EmptyBlobId, ListingTreeId, IncompleteTreeId, TreeListing, CapturePath, DiffPath, DiffIndex, LogOutput: string;
   BinaryBlobObjectId, EmptyTreeId, MissingTreeId, HeadId: TObjectId;
   Code: Integer;
@@ -751,6 +751,31 @@ begin
     AssertTrue(Pos('>>>>>>> topic', ConflictText) > 0, 'conflict markers name the merged branch', PassedTests, TotalTests);
     AssertTrue(FileExists(JoinPaths(ConflictDir, 'topic-only.txt')), 'conflicted merge checks out a file added on the other branch', PassedTests, TotalTests);
     AssertTrue(not FileExists(JoinPaths(ConflictDir, 'drop.txt')), 'conflicted merge removes a file deleted on the other branch', PassedTests, TotalTests);
+    SetCurrentDir(TestDir);
+
+
+    { Cherry-pick and rebase conflicts write markers into the working tree. }
+    PickDir := JoinPaths(TestDir, 'pick-conflict');
+    EnsureDirectoryExists(PickDir);
+    SetCurrentDir(PickDir);
+    AssertEquals(0, RunCli('init', []), 'init cherry-pick conflict repository', PassedTests, TotalTests);
+    WriteEntireFileString(JoinPaths(PickDir, 'f.txt'), 'base'#10);
+    AssertEquals(0, RunCli('add', ['f.txt']), 'stage cherry-pick base', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('commit', ['-m', 'base']), 'commit cherry-pick base', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('checkout', ['-b', 'topic']), 'create cherry-pick topic', PassedTests, TotalTests);
+    WriteEntireFileString(JoinPaths(PickDir, 'f.txt'), 'topic'#10);
+    WriteEntireFileString(JoinPaths(PickDir, 'topic-only.txt'), 'from-topic'#10);
+    AssertEquals(0, RunCli('add', ['.']), 'stage cherry-pick topic changes', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('commit', ['-m', 'topic']), 'commit cherry-pick topic changes', PassedTests, TotalTests);
+    TopicId := Trim(CaptureCliOutput('rev-parse', ['HEAD'], JoinPaths(TestDir, 'topic-id.txt'), Code));
+    AssertEquals(0, RunCli('checkout', ['main']), 'return to main before cherry-pick', PassedTests, TotalTests);
+    WriteEntireFileString(JoinPaths(PickDir, 'f.txt'), 'main'#10);
+    AssertEquals(0, RunCli('add', ['f.txt']), 'stage main cherry-pick change', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('commit', ['-m', 'main']), 'commit main cherry-pick change', PassedTests, TotalTests);
+    AssertEquals(1, RunCli('cherry-pick', [TopicId]), 'conflicted cherry-pick exits with failure', PassedTests, TotalTests);
+    ConflictText := ReadEntireFileString(JoinPaths(PickDir, 'f.txt'));
+    AssertTrue(Pos('<<<<<<< HEAD', ConflictText) > 0, 'conflicted cherry-pick writes conflict markers', PassedTests, TotalTests);
+    AssertTrue(FileExists(JoinPaths(PickDir, 'topic-only.txt')), 'conflicted cherry-pick checks out a file added by the picked commit', PassedTests, TotalTests);
     SetCurrentDir(TestDir);
 
   finally
