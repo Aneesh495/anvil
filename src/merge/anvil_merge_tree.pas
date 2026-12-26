@@ -29,6 +29,8 @@ type
     CleanMergeCount: Integer;
     ConflictedPaths: TStringArray;
     CleanMergedPaths: TStringArray;
+    ConflictMarkerPaths: TStringArray;
+    ConflictMarkerText: TStringArray;
     ResultTreeId: TObjectId;
   end;
 
@@ -308,6 +310,8 @@ begin
   Result.CleanMergeCount := 0;
   SetLength(Result.ConflictedPaths, 0);
   SetLength(Result.CleanMergedPaths, 0);
+  SetLength(Result.ConflictMarkerPaths, 0);
+  SetLength(Result.ConflictMarkerText, 0);
   Result.ResultTreeId := NullObjectId;
 
   { Clear index to stage merge results }
@@ -454,6 +458,10 @@ begin
               FIndex.Add(MakeIndexEntry(Path, EntryB.Id, EntryB.Mode, 0, 1));
             FIndex.Add(MakeIndexEntry(Path, EntryO.Id, EntryO.Mode, 0, 2));
             FIndex.Add(MakeIndexEntry(Path, EntryT.Id, EntryT.Mode, 0, 3));
+            SetLength(Result.ConflictMarkerPaths, Length(Result.ConflictMarkerPaths) + 1);
+            SetLength(Result.ConflictMarkerText, Length(Result.ConflictMarkerText) + 1);
+            Result.ConflictMarkerPaths[Length(Result.ConflictMarkerPaths) - 1] := Path;
+            Result.ConflictMarkerText[Length(Result.ConflictMarkerText) - 1] := MergeRes.MergedText;
           end;
         end;
       end;
