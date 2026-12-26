@@ -28,6 +28,8 @@ type
     ConflictCount: Integer;
     NewCommitId: TObjectId;
     ConflictedPaths: TStringArray;
+    ConflictMarkerPaths: TStringArray;
+    ConflictMarkerText: TStringArray;
     ErrorMessage: string;
   end;
 
@@ -40,6 +42,8 @@ type
     NewTipCommitId: TObjectId;
     FailedCommitId: TObjectId;
     ConflictedPaths: TStringArray;
+    ConflictMarkerPaths: TStringArray;
+    ConflictMarkerText: TStringArray;
     ErrorMessage: string;
   end;
 
@@ -126,6 +130,8 @@ begin
         Result.HasConflict := True;
         Result.ConflictCount := MergeSum.ConflictCount;
         Result.ConflictedPaths := MergeSum.ConflictedPaths;
+        Result.ConflictMarkerPaths := MergeSum.ConflictMarkerPaths;
+        Result.ConflictMarkerText := MergeSum.ConflictMarkerText;
         Result.ErrorMessage := Format('Conflict during cherry-pick of %s', [ObjectIdToHex(SourceCommitId)]);
         Exit;
       end;
@@ -241,6 +247,8 @@ begin
       Result.HasConflict := True;
       Result.FailedCommitId := CommitsToReplay[I];
       Result.ConflictedPaths := StepRes.ConflictedPaths;
+      Result.ConflictMarkerPaths := StepRes.ConflictMarkerPaths;
+      Result.ConflictMarkerText := StepRes.ConflictMarkerText;
       Result.ErrorMessage := StepRes.ErrorMessage;
       Exit;
     end;
