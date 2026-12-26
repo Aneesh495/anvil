@@ -89,11 +89,7 @@ const
   BinaryBlob = 'a'#0'b'#$FF#13#10;
   IgnoredUpdate = 'after'#10;
 var
-<<<<<<< HEAD
-  OriginalDir, TestDir, BoundaryDir, SavedIndex, SavedMath, StagedIndex, CommitBefore, ConflictDir, ConflictText: string;
-=======
-  OriginalDir, TestDir, BoundaryDir, SavedIndex, SavedMath, StagedIndex, CommitBefore, ModeDir, StatusText: string;
->>>>>>> origin/main
+  OriginalDir, TestDir, BoundaryDir, SavedIndex, SavedMath, StagedIndex, CommitBefore, ConflictDir, ConflictText, ModeDir, StatusText: string;
   BinaryBlobId, EmptyBlobId, ListingTreeId, IncompleteTreeId, TreeListing, CapturePath, DiffPath, DiffIndex, LogOutput: string;
   BinaryBlobObjectId, EmptyTreeId, MissingTreeId, HeadId: TObjectId;
   Code: Integer;
@@ -701,33 +697,6 @@ begin
     end;
 
 
-<<<<<<< HEAD
-    { A conflicted merge writes markers and the other branch's clean changes. }
-    ConflictDir := JoinPaths(TestDir, 'conflict-worktree');
-    EnsureDirectoryExists(ConflictDir);
-    SetCurrentDir(ConflictDir);
-    AssertEquals(0, RunCli('init', []), 'init conflict worktree repository', PassedTests, TotalTests);
-    WriteEntireFileString(JoinPaths(ConflictDir, 'f.txt'), 'base'#10);
-    WriteEntireFileString(JoinPaths(ConflictDir, 'drop.txt'), 'gone'#10);
-    AssertEquals(0, RunCli('add', ['.']), 'stage conflict base files', PassedTests, TotalTests);
-    AssertEquals(0, RunCli('commit', ['-m', 'base']), 'commit conflict base', PassedTests, TotalTests);
-    AssertEquals(0, RunCli('checkout', ['-b', 'topic']), 'create topic branch for conflict', PassedTests, TotalTests);
-    WriteEntireFileString(JoinPaths(ConflictDir, 'f.txt'), 'topic'#10);
-    WriteEntireFileString(JoinPaths(ConflictDir, 'topic-only.txt'), 'from-topic'#10);
-    AssertEquals(0, RunCli('rm', ['drop.txt']), 'topic deletes drop.txt', PassedTests, TotalTests);
-    AssertEquals(0, RunCli('add', ['f.txt', 'topic-only.txt']), 'stage topic conflict changes', PassedTests, TotalTests);
-    AssertEquals(0, RunCli('commit', ['-m', 'topic']), 'commit topic conflict changes', PassedTests, TotalTests);
-    AssertEquals(0, RunCli('checkout', ['main']), 'return to main before conflict merge', PassedTests, TotalTests);
-    WriteEntireFileString(JoinPaths(ConflictDir, 'f.txt'), 'main'#10);
-    AssertEquals(0, RunCli('add', ['f.txt']), 'stage main conflict change', PassedTests, TotalTests);
-    AssertEquals(0, RunCli('commit', ['-m', 'mainchange']), 'commit main conflict change', PassedTests, TotalTests);
-    AssertEquals(1, RunCli('merge', ['topic']), 'conflicted merge exits with failure', PassedTests, TotalTests);
-    ConflictText := ReadEntireFileString(JoinPaths(ConflictDir, 'f.txt'));
-    AssertTrue(Pos('<<<<<<< HEAD', ConflictText) > 0, 'conflicted merge writes conflict markers', PassedTests, TotalTests);
-    AssertTrue(Pos('>>>>>>> topic', ConflictText) > 0, 'conflict markers name the merged branch', PassedTests, TotalTests);
-    AssertTrue(FileExists(JoinPaths(ConflictDir, 'topic-only.txt')), 'conflicted merge checks out a file added on the other branch', PassedTests, TotalTests);
-    AssertTrue(not FileExists(JoinPaths(ConflictDir, 'drop.txt')), 'conflicted merge removes a file deleted on the other branch', PassedTests, TotalTests);
-=======
     { Executable files and symlinks keep their Git modes through add and checkout. }
     ModeDir := JoinPaths(TestDir, 'mode-roundtrip');
     EnsureDirectoryExists(ModeDir);
@@ -757,7 +726,31 @@ begin
     StatusText := CaptureCliOutput('status', ['--short'], JoinPaths(TestDir, 'mode-status.txt'), Code);
     AssertEquals(0, Code, 'status succeeds after restoring modes', PassedTests, TotalTests);
     AssertTrue(Trim(StatusText) = '', 'restored executable files and symlinks leave a clean status', PassedTests, TotalTests);
->>>>>>> origin/main
+    { A conflicted merge writes markers and the other branch's clean changes. }
+    ConflictDir := JoinPaths(TestDir, 'conflict-worktree');
+    EnsureDirectoryExists(ConflictDir);
+    SetCurrentDir(ConflictDir);
+    AssertEquals(0, RunCli('init', []), 'init conflict worktree repository', PassedTests, TotalTests);
+    WriteEntireFileString(JoinPaths(ConflictDir, 'f.txt'), 'base'#10);
+    WriteEntireFileString(JoinPaths(ConflictDir, 'drop.txt'), 'gone'#10);
+    AssertEquals(0, RunCli('add', ['.']), 'stage conflict base files', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('commit', ['-m', 'base']), 'commit conflict base', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('checkout', ['-b', 'topic']), 'create topic branch for conflict', PassedTests, TotalTests);
+    WriteEntireFileString(JoinPaths(ConflictDir, 'f.txt'), 'topic'#10);
+    WriteEntireFileString(JoinPaths(ConflictDir, 'topic-only.txt'), 'from-topic'#10);
+    AssertEquals(0, RunCli('rm', ['drop.txt']), 'topic deletes drop.txt', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('add', ['f.txt', 'topic-only.txt']), 'stage topic conflict changes', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('commit', ['-m', 'topic']), 'commit topic conflict changes', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('checkout', ['main']), 'return to main before conflict merge', PassedTests, TotalTests);
+    WriteEntireFileString(JoinPaths(ConflictDir, 'f.txt'), 'main'#10);
+    AssertEquals(0, RunCli('add', ['f.txt']), 'stage main conflict change', PassedTests, TotalTests);
+    AssertEquals(0, RunCli('commit', ['-m', 'mainchange']), 'commit main conflict change', PassedTests, TotalTests);
+    AssertEquals(1, RunCli('merge', ['topic']), 'conflicted merge exits with failure', PassedTests, TotalTests);
+    ConflictText := ReadEntireFileString(JoinPaths(ConflictDir, 'f.txt'));
+    AssertTrue(Pos('<<<<<<< HEAD', ConflictText) > 0, 'conflicted merge writes conflict markers', PassedTests, TotalTests);
+    AssertTrue(Pos('>>>>>>> topic', ConflictText) > 0, 'conflict markers name the merged branch', PassedTests, TotalTests);
+    AssertTrue(FileExists(JoinPaths(ConflictDir, 'topic-only.txt')), 'conflicted merge checks out a file added on the other branch', PassedTests, TotalTests);
+    AssertTrue(not FileExists(JoinPaths(ConflictDir, 'drop.txt')), 'conflicted merge removes a file deleted on the other branch', PassedTests, TotalTests);
     SetCurrentDir(TestDir);
 
   finally
