@@ -17,12 +17,89 @@ interface
 uses
   SysUtils, Classes, DateUtils,
   anvil_types, anvil_errors, anvil_hash, anvil_object, anvil_odb,
-  anvil_ref, anvil_reflog, anvil_index, anvil_lca, anvil_merge_tree,
+  anvil_ref, anvil_reflog, anvil_index, anvil_index_entry, anvil_lca, anvil_merge_tree,
   anvil_checkout, anvil_cli_common, anvil_utils;
 
 function RunCmdMerge(const Args: TStringArray): Integer;
 
 implementation
+
+
+procedure WriteBlobToWorktree(ODB: TObjectDatabase; const FullPath: string; const Id: TObjectId);
+var
+  ObjType: TObjectType;
+  Data: TByteArray;
+begin
+  if not ODB.ReadObjectRaw(Id, ObjType, Data) then
+    Exit;
+  WriteEntireFile(FullPath, Data);
+end;
+
+procedure UpdateConflictWorktree(const RepoRoot: string; ODB: TObjectDatabase; Index: TIndex;
+  const PreviousPaths: TStringArray; const Summary: TMergeTreeSummary);
+var
+  I, J: Integer;
+  Path, FullPath: string;
+  Entry, StageEntry: TIndexEntry;
+  Found: Boolean;
+  Seen: TStringList;
+  MarkerIndex: Integer;
+begin
+  Seen := TStringList.Create;
+  try
+    Seen.Sorted := True;
+    Seen.Duplicates := dupIgnore;
+
+    for I := 0 to Length(PreviousPaths) - 1 do
+    begin
+      Path := PreviousPaths[I];
+      if not Index.FindAny(Path, Entry) then
+      begin
+        FullPath := JoinPaths(RepoRoot, Path);
+        if FileExists(FullPath) then
+          DeleteFile(FullPath);
+      end;
+    end;
+
+    for I := 0 to Index.Count - 1 do
+    begin
+      Entry := Index.GetEntry(I);
+      Path := Entry.Path;
+      if Seen.IndexOf(Path) >= 0 then
+        Continue;
+      Seen.Add(Path);
+      FullPath := JoinPaths(RepoRoot, Path);
+
+      if Index.Find(Path, 0, StageEntry) then
+      begin
+        WriteBlobToWorktree(ODB, FullPath, StageEntry.Id);
+        Continue;
+      end;
+
+      MarkerIndex := -1;
+      for J := 0 to Length(Summary.ConflictMarkerPaths) - 1 do
+        if Summary.ConflictMarkerPaths[J] = Path then
+        begin
+          MarkerIndex := J;
+          Break;
+        end;
+      if MarkerIndex >= 0 then
+      begin
+        WriteEntireFileString(FullPath, Summary.ConflictMarkerText[MarkerIndex]);
+        Continue;
+      end;
+
+      { Delete/modify: leave the version that still has file content. }
+      Found := Index.Find(Path, 2, StageEntry);
+      if not Found then
+        Found := Index.Find(Path, 3, StageEntry);
+      if Found then
+        WriteBlobToWorktree(ODB, FullPath, StageEntry.Id);
+    end;
+  finally
+    Seen.Free;
+  end;
+end;
 
 function RunCmdMerge(const Args: TStringArray): Integer;
 var
@@ -38,6 +115,8 @@ var
   ObjType: TObjectType;
   RawData: TByteArray;
   OursCommit, TheirsCommit, BaseCommit, MergeCommit: TCommitObject;
+  PreviousPaths: TStringArray;
+  PathIndex: Integer;
   Merger: TTreeMerger;
   Summary: TMergeTreeSummary;
   CheckoutMgr: TCheckoutManager;
@@ -159,6 +238,10 @@ begin
     else
       BaseTreeId := NullObjectId(Ctx.Algo);
 
+    SetLength(PreviousPaths, Ctx.Index.Count);
+    for PathIndex := 0 to Ctx.Index.Count - 1 do
+      PreviousPaths[PathIndex] := Ctx.Index.GetEntry(PathIndex).Path;
+
     Merger := TTreeMerger.Create(Ctx.ODB, Ctx.Index, BaseTreeId, OursTreeId, TheirsTreeId,
                                 'HEAD', BranchToMerge);
     try
@@ -170,6 +253,7 @@ begin
         for I := 0 to Length(Summary.ConflictedPaths) - 1 do
           Writeln('CONFLICT (content): Merge conflict in ', Summary.ConflictedPaths[I]);
         Writeln('Automatic merge failed; fix conflicts and then commit the result.');
+        UpdateConflictWorktree(Ctx.RepoRoot, Ctx.ODB, Ctx.Index, PreviousPaths, Summary);
         Result := 1;
         Exit;
       end;
