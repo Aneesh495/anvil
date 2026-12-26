@@ -28,15 +28,20 @@ procedure StageRegularFile(const FullPath, RelPath: string; ODB: TObjectDatabase
 var
   FileData: TByteArray;
   BlobId: TObjectId;
+  Mode: TFileMode;
 begin
-  FileData := ReadEntireFile(FullPath);
+  Mode := WorktreeGitMode(FullPath);
+  if Mode = fmSymlink then
+    FileData := ReadSymlinkTargetBytes(FullPath)
+  else
+    FileData := ReadEntireFile(FullPath);
   if Length(FileData) > 0 then
     BlobId := ODB.WriteObjectRaw(otBlob, @FileData[0], Length(FileData))
   else
     BlobId := ODB.WriteObjectRaw(otBlob, nil, 0);
 
   Index.RemoveAllStages(RelPath);
-  Index.AddFile(RelPath, BlobId, fmRegular, Length(FileData), 0);
+  Index.AddFile(RelPath, BlobId, Mode, Length(FileData), 0);
 end;
 
 procedure StageTrackedBelow(const RepoRoot, RelPath: string; ODB: TObjectDatabase; Index: TIndex);
@@ -59,7 +64,9 @@ begin
     for I := 0 to TrackedPaths.Count - 1 do
     begin
       FullPath := JoinPaths(RepoRoot, TrackedPaths[I]);
-      if FileExists(FullPath) then
+      if PathIsSymlink(FullPath) then
+        StageRegularFile(FullPath, TrackedPaths[I], ODB, Index)
+      else if FileExists(FullPath) then
         StageRegularFile(FullPath, TrackedPaths[I], ODB, Index);
     end;
   finally
@@ -72,11 +79,18 @@ procedure AddPathRecursive(const RepoRoot, FullPath: string; ODB: TObjectDatabas
 var
   RelPath: string;
   Rec: TSearchRec;
+  Names: TStringArray;
+  NameIndex: Integer;
   SubPath: string;
   IsDirectory: Boolean;
   Entry: TIndexEntry;
 begin
   RelPath := MakeRelativePath(RepoRoot, FullPath);
+  if PathIsSymlink(FullPath) then
+  begin
+    StageRegularFile(FullPath, RelPath, ODB, Index);
+    Exit;
+  end;
   IsDirectory := DirectoryExists(FullPath);
   if Assigned(Ignore) and (RelPath <> '') and (RelPath <> '.') and
      Ignore.IsIgnored(RelPath, IsDirectory) then
@@ -92,16 +106,14 @@ begin
 
   if IsDirectory then
   begin
-    if FindFirst(JoinPaths(FullPath, '*'), faAnyFile, Rec) = 0 then
+    Names := ListDirectoryNames(FullPath);
+    for NameIndex := 0 to High(Names) do
     begin
-      repeat
-        if (Rec.Name <> '.') and (Rec.Name <> '..') and (Rec.Name <> '.anvil') and (Rec.Name <> '.git') then
-        begin
-          SubPath := JoinPaths(FullPath, Rec.Name);
-          AddPathRecursive(RepoRoot, SubPath, ODB, Index, Ignore);
-        end;
-      until FindNext(Rec) <> 0;
-      FindClose(Rec);
+      if (Names[NameIndex] <> '.anvil') and (Names[NameIndex] <> '.git') then
+      begin
+        SubPath := JoinPaths(FullPath, Names[NameIndex]);
+        AddPathRecursive(RepoRoot, SubPath, ODB, Index, Ignore);
+      end;
     end;
   end
   else if FileExists(FullPath) then
@@ -196,7 +208,7 @@ begin
           Exit;
         end;
 
-        if not FileExists(TargetPath) and not DirectoryExists(TargetPath) then
+        if not PathExistsNoFollow(TargetPath) then
         begin
           if Ctx.Index.FindAny(RelPath, Entry) then
           begin

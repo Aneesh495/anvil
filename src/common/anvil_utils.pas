@@ -15,7 +15,7 @@ unit anvil_utils;
 interface
 
 uses
-  SysUtils, Classes, DateUtils, anvil_types, anvil_errors;
+  SysUtils, Classes, DateUtils, BaseUnix, anvil_types, anvil_errors;
 
 { Endian conversion utilities }
 function ReadUInt16BE(P: Pointer): Word;
@@ -37,6 +37,12 @@ function ReadEntireFile(const FilePath: string): TByteArray;
 function ReadEntireFileString(const FilePath: string): string;
 procedure WriteEntireFile(const FilePath: string; const Data: array of Byte);
 procedure WriteEntireFileString(const FilePath: string; const S: string);
+function PathIsSymlink(const FilePath: string): Boolean;
+function PathExistsNoFollow(const FilePath: string): Boolean;
+function WorktreeGitMode(const FilePath: string): TFileMode;
+function ReadSymlinkTargetBytes(const FilePath: string): TByteArray;
+procedure WriteWorktreeEntry(const FilePath: string; const Data: array of Byte; Mode: TFileMode);
+function ListDirectoryNames(const DirPath: string): TStringArray;
 function AtomicWriteFile(const TargetPath: string; const Data: Pointer; DataLen: SizeInt): Boolean;
 function AtomicWriteString(const TargetPath: string; const S: string): Boolean;
 
@@ -191,25 +197,23 @@ end;
 
 function DeleteDirectoryRecursive(const DirPath: string): Boolean;
 var
-  Rec: TSearchRec;
+  Names: TStringArray;
+  I: Integer;
   ItemPath: string;
 begin
   Result := True;
   if not DirectoryExists(DirPath) then
     Exit;
-  if FindFirst(JoinPaths(DirPath, '*'), faAnyFile, Rec) = 0 then
+  Names := ListDirectoryNames(DirPath);
+  for I := 0 to High(Names) do
   begin
-    repeat
-      if (Rec.Name <> '.') and (Rec.Name <> '..') then
-      begin
-        ItemPath := JoinPaths(DirPath, Rec.Name);
-        if (Rec.Attr and faDirectory) <> 0 then
-          DeleteDirectoryRecursive(ItemPath)
-        else
-          DeleteFile(ItemPath);
-      end;
-    until FindNext(Rec) <> 0;
-    FindClose(Rec);
+    ItemPath := JoinPaths(DirPath, Names[I]);
+    if PathIsSymlink(ItemPath) then
+      DeleteFile(ItemPath)
+    else if DirectoryExists(ItemPath) then
+      DeleteDirectoryRecursive(ItemPath)
+    else
+      DeleteFile(ItemPath);
   end;
   RemoveDir(DirPath);
 end;
@@ -277,6 +281,108 @@ begin
       FS.WriteBuffer(S[1], Length(S));
   finally
     FS.Free;
+  end;
+end;
+
+
+function PathIsSymlink(const FilePath: string): Boolean;
+var
+  Info: Stat;
+begin
+  Result := (fpLStat(PChar(FilePath), Info) = 0) and fpS_ISLNK(Info.st_mode);
+end;
+
+function PathExistsNoFollow(const FilePath: string): Boolean;
+var
+  Info: Stat;
+begin
+  Result := fpLStat(PChar(FilePath), Info) = 0;
+end;
+
+function WorktreeGitMode(const FilePath: string): TFileMode;
+var
+  Info: Stat;
+begin
+  Result := fmRegular;
+  if fpLStat(PChar(FilePath), Info) <> 0 then
+    Exit;
+  if fpS_ISLNK(Info.st_mode) then
+    Result := fmSymlink
+  else if (Info.st_mode and S_IXUSR) <> 0 then
+    Result := fmExecutable
+  else
+    Result := fmRegular;
+end;
+
+function ReadSymlinkTargetBytes(const FilePath: string): TByteArray;
+var
+  Buf: array[0..4095] of Char;
+  N: cint;
+begin
+  Result := nil;
+  SetLength(Result, 0);
+  N := fpReadLink(PChar(FilePath), @Buf[0], SizeOf(Buf));
+  if N <= 0 then
+    Exit;
+  SetLength(Result, N);
+  Move(Buf[0], Result[0], N);
+end;
+
+procedure WriteWorktreeEntry(const FilePath: string; const Data: array of Byte; Mode: TFileMode);
+var
+  Target: string;
+  ParentDir: string;
+begin
+  ParentDir := ExtractFileDir(FilePath);
+  if (ParentDir <> '') and not DirectoryExists(ParentDir) then
+    ForceDirectories(ParentDir);
+
+  { Remove an existing symlink before writing so a regular file does not follow it. }
+  if PathIsSymlink(FilePath) or FileExists(FilePath) then
+    DeleteFile(FilePath);
+
+  if Mode = fmSymlink then
+  begin
+    SetLength(Target, Length(Data));
+    if Length(Data) > 0 then
+      Move(Data[0], Target[1], Length(Data));
+    if fpSymlink(PChar(Target), PChar(FilePath)) <> 0 then
+      raise Exception.Create('failed to create symlink ' + FilePath);
+    Exit;
+  end;
+
+  WriteEntireFile(FilePath, Data);
+  if Mode = fmExecutable then
+    fpChmod(PChar(FilePath), &755)
+  else
+    fpChmod(PChar(FilePath), &644);
+end;
+
+
+function ListDirectoryNames(const DirPath: string): TStringArray;
+var
+  Dir: pDir;
+  Ent: pDirent;
+  Name: string;
+begin
+  Result := nil;
+  SetLength(Result, 0);
+  Dir := fpOpenDir(PChar(DirPath));
+  if Dir = nil then
+    Exit;
+  try
+    repeat
+      Ent := fpReadDir(Dir^);
+      if Ent = nil then
+        Break;
+      Name := StrPas(Ent^.d_name);
+      if (Name = '.') or (Name = '..') then
+        Continue;
+      SetLength(Result, Length(Result) + 1);
+      Result[Length(Result) - 1] := Name;
+    until False;
+  finally
+    fpCloseDir(Dir^);
   end;
 end;
 

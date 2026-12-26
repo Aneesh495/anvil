@@ -55,6 +55,7 @@ type
     procedure RefreshIgnore;
     procedure ScanDirectory(const DirPath, RelPrefix: string; var Files: TStringArray);
     function HashFileBlob(const FullPath: string): TObjectId;
+    function HashSymlinkBlob(const FullPath: string): TObjectId;
   public
     constructor Create(const AWorkingDir, AGitDir: string;
                        AODB: TObjectDatabase; AIndex: TIndex;
@@ -123,6 +124,17 @@ begin
     FIgnore.LoadFile(IgnorePath);
 end;
 
+function TWorktreeScanner.HashSymlinkBlob(const FullPath: string): TObjectId;
+var
+  Data: TByteArray;
+begin
+  Data := ReadSymlinkTargetBytes(FullPath);
+  if Length(Data) = 0 then
+    Result := HashGitObject(otBlob, nil, 0, haSHA1)
+  else
+    Result := HashGitObject(otBlob, @Data[0], Length(Data), haSHA1);
+end;
+
 function TWorktreeScanner.HashFileBlob(const FullPath: string): TObjectId;
 var
   Data: TByteArray;
@@ -137,21 +149,23 @@ end;
 procedure TWorktreeScanner.ScanDirectory(const DirPath, RelPrefix: string; var Files: TStringArray);
 var
   SR: TSearchRec;
+  Names: TStringArray;
+  NameIndex: Integer;
   ItemRel, ItemFull: string;
   IsDir: Boolean;
 begin
-  if FindFirst(JoinPaths(DirPath, '*'), faAnyFile, SR) = 0 then
+  Names := ListDirectoryNames(DirPath);
+  for NameIndex := 0 to High(Names) do
   begin
-    repeat
-      if (SR.Name <> '.') and (SR.Name <> '..') and (SR.Name <> '.anvil') and (SR.Name <> '.git') then
+      if (Names[NameIndex] <> '.anvil') and (Names[NameIndex] <> '.git') then
       begin
         if RelPrefix <> '' then
-          ItemRel := RelPrefix + '/' + SR.Name
+          ItemRel := RelPrefix + '/' + Names[NameIndex]
         else
-          ItemRel := SR.Name;
+          ItemRel := Names[NameIndex];
 
-        ItemFull := JoinPaths(DirPath, SR.Name);
-        IsDir := (SR.Attr and faDirectory) <> 0;
+        ItemFull := JoinPaths(DirPath, Names[NameIndex]);
+        IsDir := DirectoryExists(ItemFull) and not PathIsSymlink(ItemFull);
 
         { Check ignore patterns }
         if FIgnore.IsIgnored(ItemRel, IsDir) then
@@ -165,8 +179,6 @@ begin
           Files[Length(Files) - 1] := ItemRel;
         end;
       end;
-    until FindNext(SR) <> 0;
-    FindClose(SR);
   end;
 end;
 
@@ -315,10 +327,24 @@ begin
       Continue;
 
     FullPath := JoinPaths(FWorkingDir, Entry.Path);
-    if not FileExists(FullPath) then
+    if not PathExistsNoFollow(FullPath) then
     begin
       SetLength(Result.UnstagedDeleted, Length(Result.UnstagedDeleted) + 1);
       Result.UnstagedDeleted[Length(Result.UnstagedDeleted) - 1] := Entry.Path;
+    end
+    else if WorktreeGitMode(FullPath) <> Entry.Mode then
+    begin
+      SetLength(Result.UnstagedModified, Length(Result.UnstagedModified) + 1);
+      Result.UnstagedModified[Length(Result.UnstagedModified) - 1] := Entry.Path;
+    end
+    else if PathIsSymlink(FullPath) then
+    begin
+      FileBlobId := HashSymlinkBlob(FullPath);
+      if not ObjectIdEqual(FileBlobId, Entry.Id) then
+      begin
+        SetLength(Result.UnstagedModified, Length(Result.UnstagedModified) + 1);
+        Result.UnstagedModified[Length(Result.UnstagedModified) - 1] := Entry.Path;
+      end;
     end
     else
     begin
