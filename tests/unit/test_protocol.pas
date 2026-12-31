@@ -400,6 +400,40 @@ begin
           SrvToClient.Free;
         end;
 
+        { A framed response without the advertised object must not publish
+          a dangling tracking reference. Keep these streams entirely local. }
+        for I := 0 to 2 do
+        begin
+          SrvToClient := TMemoryStream.Create;
+          DummyOut := TMemoryStream.Create;
+          try
+            PktStream := TPktLineStream.Create(SrvToClient, False);
+            try
+              PktStream.WriteString(ObjectIdToHex(CommitId) + ' refs/heads/main');
+              PktStream.WriteFlush;
+              PktStream.WriteString('NAK');
+              if I = 1 then
+                PktStream.WriteSidebandString(SIDEBAND_CHANNEL_PACK, 'abc');
+              if I <> 2 then
+                PktStream.WriteFlush;
+            finally
+              PktStream.Free;
+            end;
+            SrvToClient.Position := 0;
+            S := 'refs/remotes/origin/incomplete-' + IntToStr(I);
+            ClientRes := Client.Fetch(SrvToClient, DummyOut, 'main', S);
+            AssertTrue(not ClientRes.Success,
+              'Missing, short or unterminated bundle is rejected ' + IntToStr(I),
+              PassedTests, TotalTests);
+            AssertTrue(not CliRefMgr.Resolve(S, NewCommitId),
+              'Incomplete fetch leaves tracking reference absent ' + IntToStr(I),
+              PassedTests, TotalTests);
+          finally
+            SrvToClient.Free;
+            DummyOut.Free;
+          end;
+        end;
+
         { Step 4B: Client fetches main into refs/remotes/origin/main }
         ClientToSrv := TMemoryStream.Create;
         SrvToClient := TMemoryStream.Create;
