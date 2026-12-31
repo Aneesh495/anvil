@@ -33,6 +33,7 @@ type
   private
     FLinesA: TStringArray;
     FLinesB: TStringArray;
+    FAnchorPositionReads: Int64;
     function FindUniqueMatches(AStart, AEnd, BStart, BEnd: Integer): TPatienceMatchArray;
     function ComputeLIS(const Matches: array of TPatienceMatch): TPatienceMatchArray;
     procedure RecursiveDiff(AStart, AEnd, BStart, BEnd: Integer; var Output: TDiffLineArray; var OutCount: Integer);
@@ -40,6 +41,7 @@ type
     constructor Create(const TextA, TextB: string); overload;
     constructor Create(const LinesA, LinesB: TStringArray); overload;
     function ComputeDiff: TDiffLineArray;
+    property AnchorPositionReads: Int64 read FAnchorPositionReads;
   end;
 
 function PatienceDiffStrings(const TextA, TextB: string): TDiffLineArray;
@@ -71,6 +73,8 @@ begin
   Result := nil;
   CountsA := TStringList.Create;
   CountsB := TStringList.Create;
+  CountsA.CaseSensitive := True;
+  CountsB.CaseSensitive := True;
   CountsA.Sorted := True;
   CountsB.Sorted := True;
   try
@@ -84,14 +88,15 @@ begin
         CountsA.AddObject(Line, TObject(Pointer(PtrInt(1))));
     end;
 
-    { Count frequencies in slice B }
+    { Encode a unique B position as index + 1; a duplicate becomes -1.
+      This records the source coordinate during the same frequency pass. }
     for I := BStart to BEnd - 1 do
     begin
       Line := FLinesB[I];
       if CountsB.Find(Line, IdxB) then
-        CountsB.Objects[IdxB] := TObject(Pointer(PtrInt(CountsB.Objects[IdxB]) + 1))
+        CountsB.Objects[IdxB] := TObject(Pointer(PtrInt(-1)))
       else
-        CountsB.AddObject(Line, TObject(Pointer(PtrInt(1))));
+        CountsB.AddObject(Line, TObject(Pointer(PtrInt(I) + 1)));
     end;
 
     { Collect lines that appear exactly once in A and exactly once in B }
@@ -103,25 +108,13 @@ begin
       Line := FLinesA[I];
       if CountsA.Find(Line, IdxA) and (PtrInt(CountsA.Objects[IdxA]) = 1) then
       begin
-        if CountsB.Find(Line, IdxB) and (PtrInt(CountsB.Objects[IdxB]) = 1) then
+        if CountsB.Find(Line, IdxB) and (PtrInt(CountsB.Objects[IdxB]) > 0) then
         begin
           MatchList[MatchCount].LineA := I;
+          MatchList[MatchCount].LineB := Integer(PtrInt(CountsB.Objects[IdxB]) - 1);
+          Inc(FAnchorPositionReads);
           MatchList[MatchCount].Text := Line;
           Inc(MatchCount);
-        end;
-      end;
-    end;
-
-    { Locate corresponding position in B }
-    for I := 0 to MatchCount - 1 do
-    begin
-      Line := MatchList[I].Text;
-      for IdxB := BStart to BEnd - 1 do
-      begin
-        if FLinesB[IdxB] = Line then
-        begin
-          MatchList[I].LineB := IdxB;
-          Break;
         end;
       end;
     end;
@@ -272,6 +265,7 @@ begin
   Result := nil;
   SetLength(Result, Length(FLinesA) + Length(FLinesB) + 16);
   OutCount := 0;
+  FAnchorPositionReads := 0;
   RecursiveDiff(0, Length(FLinesA), 0, Length(FLinesB), Result, OutCount);
   SetLength(Result, OutCount);
 end;
