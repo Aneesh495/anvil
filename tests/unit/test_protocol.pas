@@ -87,6 +87,7 @@ var
   SrvCommit, CliCommit: TCommitObject;
   BlobData: string;
   BlobId, TreeId, CommitId, NewCommitId: TObjectId;
+  ParentBlobId, ParentTreeId, ParentCommitId: TObjectId;
   ClientToSrv, SrvToClient, DummyOut: TMemoryStream;
   ClientRes: TWireClientResult;
   Caps: string;
@@ -254,6 +255,28 @@ begin
     CliODB := TObjectDatabase.Create(JoinPaths(CliGitDir, 'objects'), haSHA1);
     CliRefMgr := TRefManager.Create(CliGitDir, haSHA1);
     try
+      { Create a parent with a distinct tree and blob, so fetching the tip
+        must carry history rather than merely the tip's current snapshot. }
+      BlobData := 'parent-only content'#10;
+      ParentBlobId := SrvODB.WriteObjectRaw(otBlob, @BlobData[1], Length(BlobData));
+      SrvTree := TTreeObject.Create;
+      try
+        SrvTree.AddEntry(fmRegular, 'parent.txt', ParentBlobId);
+        ParentTreeId := SrvODB.WriteObject(SrvTree);
+      finally
+        SrvTree.Free;
+      end;
+      SrvCommit := TCommitObject.Create;
+      try
+        SrvCommit.TreeId := ParentTreeId;
+        SrvCommit.Author := MakeIdentity('Fixture', 'fixture@example.invalid', 1699999999, 0);
+        SrvCommit.Committer := SrvCommit.Author;
+        SrvCommit.Message := 'parent fixture'#10;
+        ParentCommitId := SrvODB.WriteObject(SrvCommit);
+      finally
+        SrvCommit.Free;
+      end;
+
       { Build sample commit on server }
       BlobData := 'println("Distributed Version Control Engine");'#10;
       BlobId := SrvODB.WriteObjectRaw(otBlob, @BlobData[1], Length(BlobData));
@@ -269,6 +292,7 @@ begin
       SrvCommit := TCommitObject.Create;
       try
         SrvCommit.TreeId := TreeId;
+        SrvCommit.AddParent(ParentCommitId);
         SrvCommit.Author := MakeIdentity('Aneesh Krishna', 'aneesh@engine.internal', 1700000000, 0);
         SrvCommit.Committer := SrvCommit.Author;
         SrvCommit.Message := 'feat: initial server commit'#10;
@@ -341,6 +365,9 @@ begin
           AssertTrue(CliODB.Exists(CommitId), 'Commit object exists in client ODB', PassedTests, TotalTests);
           AssertTrue(CliODB.Exists(TreeId), 'Tree object exists in client ODB', PassedTests, TotalTests);
           AssertTrue(CliODB.Exists(BlobId), 'Blob object exists in client ODB', PassedTests, TotalTests);
+          AssertTrue(CliODB.Exists(ParentCommitId), 'Fetched tip includes its parent commit', PassedTests, TotalTests);
+          AssertTrue(CliODB.Exists(ParentTreeId), 'Fetched history includes distinct parent tree', PassedTests, TotalTests);
+          AssertTrue(CliODB.Exists(ParentBlobId), 'Fetched history includes parent-only blob', PassedTests, TotalTests);
 
           { Read blob data from client database }
           AssertTrue(CliODB.ReadObjectRaw(BlobId, ReadObjType, ReadRawData), 'Client read raw blob', PassedTests, TotalTests);
