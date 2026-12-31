@@ -149,6 +149,10 @@ var
   BundleBytes: TByteArray;
   ChecksumHex: string;
   MS: TMemoryStream;
+  TerminalSeen: Boolean;
+  AckId: TObjectId;
+  TargetType: TObjectType;
+  TargetData: TByteArray;
 begin
   Result.Success := False;
   Result.ObjectsReceived := 0;
@@ -158,6 +162,7 @@ begin
   InPkt := TPktLineStream.Create(InStream, False);
   OutPkt := TPktLineStream.Create(OutStream, False);
   try
+    try
     { 1. Discover remote references }
     RemoteRefs := ParseRefAdvertisement(InPkt, Caps);
 
@@ -196,28 +201,57 @@ begin
       Exit;
     end;
 
+    if (Pkt.Kind <> pkData) or
+       ((Pkt.Text <> 'NAK') and
+        ((Copy(Pkt.Text, 1, 4) <> 'ACK ') or
+         not TryHexToObjectId(Copy(Pkt.Text, 5, Length(Pkt.Text) - 4), AckId, FAlgo))) then
+    begin
+      Result.ErrorMessage := 'Invalid server acknowledgement';
+      Exit;
+    end;
+
     { 5. Read incoming sideband-64k packets and buffer bundle }
     MS := TMemoryStream.Create;
     TotalBytes := 0;
+    TerminalSeen := False;
     try
-      while InPkt.ReadPacket(Pkt) and (Pkt.Kind <> pkFlush) do
+      while InPkt.ReadPacket(Pkt) do
       begin
-        if Length(Pkt.Payload) > 1 then
+        if Pkt.Kind = pkFlush then
         begin
-          Channel := Pkt.Payload[0];
-          case Channel of
-            SIDEBAND_CHANNEL_PACK:
+          TerminalSeen := True;
+          Break;
+        end;
+        if (Pkt.Kind <> pkData) or (Length(Pkt.Payload) = 0) then
+        begin
+          Result.ErrorMessage := 'Invalid sideband packet';
+          Exit;
+        end;
+        Channel := Pkt.Payload[0];
+        case Channel of
+          SIDEBAND_CHANNEL_PACK:
+            if Length(Pkt.Payload) > 1 then
             begin
               MS.WriteBuffer(Pkt.Payload[1], Length(Pkt.Payload) - 1);
               Inc(TotalBytes, Length(Pkt.Payload) - 1);
             end;
-            SIDEBAND_CHANNEL_ERROR:
-            begin
-              Result.ErrorMessage := 'Remote error: ' + Copy(Pkt.Text, 2, Length(Pkt.Text) - 1);
-              Exit;
-            end;
+          SIDEBAND_CHANNEL_PROGRESS: ;
+          SIDEBAND_CHANNEL_ERROR:
+          begin
+            Result.ErrorMessage := 'Remote error: ' + Copy(Pkt.Text, 2, Length(Pkt.Text) - 1);
+            Exit;
+          end;
+          else
+          begin
+            Result.ErrorMessage := 'Unknown sideband channel';
+            Exit;
           end;
         end;
+      end;
+      if not TerminalSeen then
+      begin
+        Result.ErrorMessage := 'Connection closed before bundle terminator';
+        Exit;
       end;
 
       SetLength(BundleBytes, MS.Size);
@@ -233,6 +267,11 @@ begin
     Result.BytesTransferred := TotalBytes;
 
     { 6. Install received bundle into local objects/pack and reload ODB }
+    if (Length(BundleBytes) > 0) and (Length(BundleBytes) < 8) then
+    begin
+      Result.ErrorMessage := 'Incomplete bundle header';
+      Exit;
+    end;
     if Length(BundleBytes) >= 8 then
     begin
       if not UnpackBundleToDirectory(FGitDir, BundleBytes, ChecksumHex) then
@@ -243,9 +282,23 @@ begin
       FODB.DiscoverPacks;
     end;
 
+    { Do not publish a dangling tracking reference, even on a no-op fetch. }
+    if not FODB.ReadObjectRaw(TargetRemoteId, TargetType, TargetData) then
+    begin
+      Result.ErrorMessage := 'Advertised target object is absent or unreadable';
+      Exit;
+    end;
+
     { 7. Update local tracking reference }
     FRefMgr.SetReference(LocalTrackingRefName, TargetRemoteId);
     Result.Success := True;
+    except
+      on E: EPacketLineError do
+      begin
+        Result.Success := False;
+        Result.ErrorMessage := E.Message;
+      end;
+    end;
 
   finally
     InPkt.Free;
