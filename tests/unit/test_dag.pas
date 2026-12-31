@@ -59,6 +59,95 @@ begin
     Writeln(Format('  [FAIL] %s (Expected "%s", got "%s")', [Msg, Expected, Actual]));
 end;
 
+
+procedure TestTopologicalWalk(ODB: TObjectDatabase; const TreeId: TObjectId;
+  var PassCount, TotalCount: Integer);
+var
+  Roots: array[0..39] of TObjectId;
+  IdRoot, IdLeft, IdRight, IdMerge, IdOther, Id, OutId: TObjectId;
+  Walker: TCommitWalker;
+  C: TCommitObject;
+  Author: TIdentity;
+  Seen: TObjectIdArray;
+  I, J, Count: Integer;
+  Correct, HasNext: Boolean;
+
+  function CommitAt(const Caption: string; Stamp: Int64;
+    const Parents: array of TObjectId): TObjectId;
+  var
+    P: Integer;
+    Obj: TCommitObject;
+  begin
+    Author.When.Seconds := Stamp;
+    Obj := TCommitObject.Create;
+    try
+      Obj.TreeId := TreeId;
+      Obj.Author := Author;
+      Obj.Message := Caption;
+      for P := Low(Parents) to High(Parents) do
+        Obj.AddParent(Parents[P]);
+      Result := Obj.ObjectId;
+      ODB.WriteObject(Obj);
+    finally
+      Obj.Free;
+    end;
+  end;
+
+  function PositionOf(const Target: TObjectId): Integer;
+  var K: Integer;
+  begin
+    for K := 0 to High(Seen) do
+      if ObjectIdEqual(Seen[K], Target) then Exit(K);
+    Result := -1;
+  end;
+
+  procedure Collect;
+  begin
+    SetLength(Seen, 0);
+    while Walker.Next(OutId) do
+    begin
+      SetLength(Seen, Length(Seen)+1);
+      Seen[High(Seen)] := OutId;
+    end;
+  end;
+
+begin
+  Author.Name := 'DAG fixture';
+  Author.Email := 'dag@test.local';
+  Author.When.OffsetMinutes := 0;
+  { Parent clocks are deliberately ahead of child clocks. }
+  IdRoot := CommitAt('skewed root', 9000, []);
+  IdLeft := CommitAt('left', 7000, [IdRoot]);
+  IdRight := CommitAt('right', 5000, [IdRoot]);
+  IdMerge := CommitAt('merge', 100, [IdLeft, IdRight]);
+  IdOther := CommitAt('independent root', 6000, []);
+  Walker := TCommitWalker.Create(ODB, csoTopological);
+  try
+    Walker.Push(IdMerge);
+    Walker.Push(IdOther);
+    Collect;
+    Correct := (Length(Seen) = 5) and (PositionOf(IdMerge) >= 0) and
+      (PositionOf(IdMerge) < PositionOf(IdLeft)) and
+      (PositionOf(IdMerge) < PositionOf(IdRight)) and
+      (PositionOf(IdLeft) < PositionOf(IdRoot)) and
+      (PositionOf(IdRight) < PositionOf(IdRoot));
+    AssertTrue(Correct, 'Topological walk respects every parent edge despite clock skew',
+      PassCount, TotalCount);
+    AssertTrue((Length(Seen) = 5) and ObjectIdEqual(Seen[0], IdOther),
+      'Timestamp priority is applied only among ready nodes', PassCount, TotalCount);
+
+    Walker.Hide(IdLeft);
+    Collect;
+    Correct := (Length(Seen) = 3) and (PositionOf(IdRoot) = -1) and
+      (PositionOf(IdLeft) = -1) and (PositionOf(IdMerge) >= 0) and
+      (PositionOf(IdMerge) < PositionOf(IdRight)) and (PositionOf(IdOther) >= 0);
+    AssertTrue(Correct, 'Changed exclusion restarts walk and retains visible edge ordering',
+      PassCount, TotalCount);
+  finally
+    Walker.Free;
+  end;
+end;
+
 procedure RunDagTests(var PassedTests, TotalTests: Integer);
 var
   TestDir, GitDir: string;
@@ -281,6 +370,8 @@ begin
     finally
       Walker.Free;
     end;
+
+    TestTopologicalWalk(ODB, TreeId1, PassedTests, TotalTests);
 
     { --- 3. Blame Engine Tests --- }
     BlameRes := BlameFile(ODB, 'code.pas', Id3);
