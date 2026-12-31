@@ -64,13 +64,12 @@ procedure TestTopologicalWalk(ODB: TObjectDatabase; const TreeId: TObjectId;
   var PassCount, TotalCount: Integer);
 var
   Roots: array[0..39] of TObjectId;
-  IdRoot, IdLeft, IdRight, IdMerge, IdOther, Id, OutId: TObjectId;
+  IdRoot, IdLeft, IdRight, IdMerge, IdOther, OutId: TObjectId;
   Walker: TCommitWalker;
-  C: TCommitObject;
   Author: TIdentity;
   Seen: TObjectIdArray;
-  I, J, Count: Integer;
-  Correct, HasNext: Boolean;
+  I: Integer;
+  Correct: Boolean;
 
   function CommitAt(const Caption: string; Stamp: Int64;
     const Parents: array of TObjectId): TObjectId;
@@ -142,6 +141,21 @@ begin
       (PositionOf(IdLeft) = -1) and (PositionOf(IdMerge) >= 0) and
       (PositionOf(IdMerge) < PositionOf(IdRight)) and (PositionOf(IdOther) >= 0);
     AssertTrue(Correct, 'Changed exclusion restarts walk and retains visible edge ordering',
+      PassCount, TotalCount);
+
+    Walker.Reset;
+    for I := Low(Roots) to High(Roots) do
+    begin
+      Roots[I] := CommitAt('wide root ' + IntToStr(I), 1000, []);
+      Walker.Push(Roots[I]);
+    end;
+    Collect;
+    Correct := Length(Seen) = Length(Roots);
+    for I := Low(Roots) to High(Roots) do
+      Correct := Correct and (PositionOf(Roots[I]) >= 0);
+    for I := 1 to High(Seen) do
+      Correct := Correct and (ObjectIdToHex(Seen[I-1]) < ObjectIdToHex(Seen[I]));
+    AssertTrue(Correct, 'Forty ready roots grow the queue and use deterministic ID ties',
       PassCount, TotalCount);
   finally
     Walker.Free;
