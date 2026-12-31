@@ -198,6 +198,73 @@ begin
     MS.Free;
   end;
 
+  { Reject malformed framing without writing a partial invalid packet. }
+  MS := TMemoryStream.Create;
+  try
+    PktStream := TPktLineStream.Create(MS, False);
+    try
+      S := '00xz';
+      MS.WriteBuffer(S[1], Length(S));
+      MS.Position := 0;
+      FoundMain := False;
+      try
+        PktStream.ReadPacket(Pkt);
+      except
+        on E: EPacketLineError do FoundMain := True;
+      end;
+      AssertTrue(FoundMain, 'Invalid complete hex prefix is not clean EOF',
+        PassedTests, TotalTests);
+
+      MS.Size := 0;
+      MS.Position := 0;
+      FoundMain := False;
+      try
+        PktStream.WriteString(StringOfChar('x', PKT_MAX_PAYLOAD));
+      except
+        on E: EPacketLineError do FoundMain := True;
+      end;
+      AssertTrue(FoundMain and (MS.Size = 0),
+        'Text newline overflow is rejected before writing prefix',
+        PassedTests, TotalTests);
+
+      MS.Size := 0;
+      MS.Position := 0;
+      FoundMain := False;
+      try
+        PktStream.WriteBinary(nil, -1);
+      except
+        on E: EPacketLineError do FoundMain := True;
+      end;
+      AssertTrue(FoundMain and (MS.Size = 0),
+        'Negative binary count leaves stream unchanged', PassedTests, TotalTests);
+
+      MS.Size := 0;
+      MS.Position := 0;
+      FoundMain := False;
+      try
+        PktStream.WriteSideband(0, nil, 0);
+      except
+        on E: EPacketLineError do FoundMain := True;
+      end;
+      AssertTrue(FoundMain and (MS.Size = 0),
+        'Unsupported sideband channel leaves stream unchanged',
+        PassedTests, TotalTests);
+
+      MS.Size := 0;
+      MS.Position := 0;
+      S := StringOfChar('x', PKT_MAX_PAYLOAD - 1) + #10;
+      PktStream.WriteString(S);
+      MS.Position := 0;
+      AssertTrue(PktStream.ReadPacket(Pkt) and
+        (Length(Pkt.Payload) = PKT_MAX_PAYLOAD),
+        'Exact maximum text packet round trips', PassedTests, TotalTests);
+    finally
+      PktStream.Free;
+    end;
+  finally
+    MS.Free;
+  end;
+
   { Test 3: Sideband-64k encoding and demultiplexing }
   MS := TMemoryStream.Create;
   try

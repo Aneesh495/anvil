@@ -163,7 +163,8 @@ begin
       '0'..'9': V := Ord(C) - Ord('0');
       'a'..'f': V := Ord(C) - Ord('a') + 10;
       'A'..'F': V := Ord(C) - Ord('A') + 10;
-      else Exit(False);
+      else raise EPacketLineError.CreateWithCode(ERR_PACKET_LINE,
+        'Non-hexadecimal packet length prefix');
     end;
     LengthVal := (LengthVal shl 4) or V;
   end;
@@ -265,12 +266,16 @@ begin
   if (Line = '') or (Line[Length(Line)] <> #10) then
     Line := Line + #10;
 
+  if Length(Line) > PKT_MAX_PAYLOAD then
+    raise EPacketLineError.CreateWithCode(ERR_PACKET_LINE, 'Text packet exceeds maximum permitted size');
   WriteHex4(Length(Line) + 4);
   FStream.WriteBuffer(Line[1], Length(Line));
 end;
 
 procedure TPktLineStream.WriteBinary(const Data: Pointer; DataLen: Integer);
 begin
+  if (DataLen < 0) or ((DataLen > 0) and (Data = nil)) then
+    raise EPacketLineError.CreateWithCode(ERR_PACKET_LINE, 'Invalid binary packet data');
   if DataLen > PKT_MAX_PAYLOAD then
     raise EPacketLineError.CreateWithCode(ERR_PACKET_LINE, 'Binary packet exceeds maximum permitted size');
 
@@ -283,10 +288,13 @@ procedure TPktLineStream.WriteSideband(Channel: Byte; const Data: Pointer; DataL
 var
   TotalPktLen: Integer;
 begin
-  TotalPktLen := DataLen + 5; { 4 length bytes + 1 channel byte + data }
-  if TotalPktLen > 65520 then
+  if (Channel < SIDEBAND_CHANNEL_PACK) or (Channel > SIDEBAND_CHANNEL_ERROR) or
+    (DataLen < 0) or ((DataLen > 0) and (Data = nil)) then
+    raise EPacketLineError.CreateWithCode(ERR_PACKET_LINE, 'Invalid sideband packet data');
+  if DataLen > PKT_MAX_PAYLOAD - 1 then
     raise EPacketLineError.CreateWithCode(ERR_PACKET_LINE, 'Sideband packet exceeds 64k limit');
 
+  TotalPktLen := DataLen + 5; { 4 length bytes + 1 channel byte + data }
   WriteHex4(TotalPktLen);
   FStream.WriteByte(Channel);
   if DataLen > 0 then
