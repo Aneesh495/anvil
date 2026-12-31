@@ -73,6 +73,8 @@ begin
   Result := nil;
   CountsA := TStringList.Create;
   CountsB := TStringList.Create;
+  CountsA.CaseSensitive := True;
+  CountsB.CaseSensitive := True;
   CountsA.Sorted := True;
   CountsB.Sorted := True;
   try
@@ -86,14 +88,15 @@ begin
         CountsA.AddObject(Line, TObject(Pointer(PtrInt(1))));
     end;
 
-    { Count frequencies in slice B }
+    { Encode a unique B position as index + 1; a duplicate becomes -1.
+      This records the source coordinate during the same frequency pass. }
     for I := BStart to BEnd - 1 do
     begin
       Line := FLinesB[I];
       if CountsB.Find(Line, IdxB) then
-        CountsB.Objects[IdxB] := TObject(Pointer(PtrInt(CountsB.Objects[IdxB]) + 1))
+        CountsB.Objects[IdxB] := TObject(Pointer(PtrInt(-1)))
       else
-        CountsB.AddObject(Line, TObject(Pointer(PtrInt(1))));
+        CountsB.AddObject(Line, TObject(Pointer(PtrInt(I) + 1)));
     end;
 
     { Collect lines that appear exactly once in A and exactly once in B }
@@ -105,26 +108,13 @@ begin
       Line := FLinesA[I];
       if CountsA.Find(Line, IdxA) and (PtrInt(CountsA.Objects[IdxA]) = 1) then
       begin
-        if CountsB.Find(Line, IdxB) and (PtrInt(CountsB.Objects[IdxB]) = 1) then
+        if CountsB.Find(Line, IdxB) and (PtrInt(CountsB.Objects[IdxB]) > 0) then
         begin
           MatchList[MatchCount].LineA := I;
+          MatchList[MatchCount].LineB := Integer(PtrInt(CountsB.Objects[IdxB]) - 1);
+          Inc(FAnchorPositionReads);
           MatchList[MatchCount].Text := Line;
           Inc(MatchCount);
-        end;
-      end;
-    end;
-
-    { Locate corresponding position in B }
-    for I := 0 to MatchCount - 1 do
-    begin
-      Line := MatchList[I].Text;
-      for IdxB := BStart to BEnd - 1 do
-      begin
-        Inc(FAnchorPositionReads);
-        if FLinesB[IdxB] = Line then
-        begin
-          MatchList[I].LineB := IdxB;
-          Break;
         end;
       end;
     end;
