@@ -30,7 +30,7 @@ In addition to its native CLI binary, Anvil exports a clean C ABI dynamic librar
                                        |
 +-----------------------------------------------------------------------------+
 |                             Core Storage & Wire                             |
-|   Staging Cache (dircache) | Reference Manager | Git Smart Wire Protocol    |
+|   Staging Cache (dircache) | Reference Manager | Stream Protocol (experimental)|
 |   (Binary Index Format v2) | (Packed-Refs & Log)| (Pkt-Line & Sideband-64k)  |
 +-----------------------------------------------------------------------------+
                                        |
@@ -74,10 +74,10 @@ In addition to its native CLI binary, Anvil exports a clean C ABI dynamic librar
 - **Line Blame**: Line-by-line origin attribution tracing backwards across commit history.
 - **ASCII Terminal Graph**: Multi-column graphical commit log renderer showing merge joins, forks, and branch labels.
 
-### 5. Git Smart Wire Protocol
+### 5. Stream-Level Synchronization (Experimental)
 - **Pkt-Line Framing**: Standard 4-hex prefixed lines, flush (`0000`), delimiter (`0001`), and response end (`0002`) frames.
 - **Sideband-64k Multiplexer**: Demultiplexes pack payload (channel 1), human progress messages (channel 2), and errors (channel 3).
-- **Smart Wire Client & Server**: Native reference discovery, want/have negotiation, and delta packfile transfer.
+- **Anvil Stream Client & Server**: Reference discovery, want/have-shaped requests, native pack generation and in-process fetch/push loopback tests. The pair uses a custom eight-byte length prefix plus pack and index bytes; it is not a verified Git-compatible transport. The CLI has no remote clone/fetch/push commands, and no smart HTTP, SSH, TCP daemon, or external Git-process interoperability has been established. See [the stream walkthrough](docs/INTERNALS_WALKTHROUGH.md#3-anatomy-of-the-experimental-stream-push).
 
 ---
 
@@ -183,7 +183,7 @@ anvil/
 │   ├── ref/             # Symbolic reference manager, packed-refs, reflog, commit-graph
 │   ├── worktree/        # Gitignore globstar matcher, status scanner, safe checkout
 │   ├── dag/             # Revision parser, topological/chronological walker, blame, graph
-│   ├── protocol/        # Git smart wire framing (pkt-line, sideband-64k, upload/receive pack)
+│   ├── protocol/        # Experimental stream framing and Anvil-to-Anvil bundle exchange
 │   ├── cli/             # 25+ porcelain and plumbing CLI commands and entrypoint router
 │   └── lib/             # C ABI dynamic shared library (libanvil)
 ├── include/             # C99 header prototypes (anvil.h)
@@ -208,7 +208,7 @@ anvil/
 - [Merge and Difference Algorithms](docs/MERGE_ALGORITHMS.md): Mathematical walkthrough of Myers SES, Patience LCIS, and 3-way reconciliation.
 - [Command-Line Reference](docs/CLI_REFERENCE.md): Detailed parameter guide for all porcelain and plumbing commands.
 - [Python Bindings (`pyanvil`)](docs/PYTHON_BINDINGS.md): Programmatic C ABI wrapper reference.
-- [Internals Walkthrough](docs/INTERNALS_WALKTHROUGH.md): Step-by-step trace through memory and disk during commit, merge, and push.
+- [Internals Walkthrough](docs/INTERNALS_WALKTHROUGH.md): Step-by-step trace through memory and disk during commit, merge, and experimental stream push.
 
 ---
 
