@@ -57,6 +57,7 @@ type
   private
     FStream: TStream;
     FOwnsStream: Boolean;
+    function ReadExact(var Buffer; Count: Integer; AllowCleanEOF: Boolean): Boolean;
     function ReadHex4(out LengthVal: Integer): Boolean;
     procedure WriteHex4(LengthVal: Integer);
   public
@@ -117,6 +118,31 @@ begin
   inherited Destroy;
 end;
 
+{ Stream reads may return fewer bytes than requested without reaching EOF.
+  Only zero bytes before the next prefix represent clean EOF. }
+function TPktLineStream.ReadExact(var Buffer; Count: Integer;
+  AllowCleanEOF: Boolean): Boolean;
+var
+  Offset, N: Integer;
+  Dest: PByte;
+begin
+  Dest := @Buffer;
+  Offset := 0;
+  while Offset < Count do
+  begin
+    N := FStream.Read(Dest[Offset], Count - Offset);
+    if N <= 0 then
+    begin
+      if AllowCleanEOF and (Offset = 0) then
+        Exit(False);
+      raise EPacketLineError.CreateWithCode(ERR_PACKET_LINE,
+        'Premature end of stream while reading packet');
+    end;
+    Inc(Offset, N);
+  end;
+  Result := True;
+end;
+
 function TPktLineStream.ReadHex4(out LengthVal: Integer): Boolean;
 var
   Buf: array[0..3] of Char;
@@ -127,7 +153,7 @@ begin
   Result := False;
   LengthVal := 0;
 
-  if FStream.Read(Buf[0], 4) < 4 then
+  if not ReadExact(Buf[0], 4, True) then
     Exit;
 
   for I := 0 to 3 do
@@ -195,8 +221,7 @@ begin
   SetLength(Pkt.Payload, PayloadLen);
   if PayloadLen > 0 then
   begin
-    if FStream.Read(Pkt.Payload[0], PayloadLen) < PayloadLen then
-      raise EPacketLineError.CreateWithCode(ERR_PACKET_LINE, 'Premature end of stream while reading packet payload');
+    ReadExact(Pkt.Payload[0], PayloadLen, False);
     SetString(Pkt.Text, PChar(@Pkt.Payload[0]), PayloadLen);
     { Strip trailing newline from text if present }
     if (Length(Pkt.Text) > 0) and (Pkt.Text[Length(Pkt.Text)] = #10) then

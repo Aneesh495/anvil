@@ -176,6 +176,20 @@ begin
       end;
       AssertTrue(FoundMain, 'Partial packet prefix reports truncation',
         PassedTests, TotalTests);
+
+      MS.Size := 0;
+      MS.Position := 0;
+      S := '0008ab';
+      MS.WriteBuffer(S[1], Length(S));
+      MS.Position := 0;
+      FoundMain := False;
+      try
+        PktStream.ReadPacket(Pkt);
+      except
+        on E: EPacketLineError do FoundMain := True;
+      end;
+      AssertTrue(FoundMain, 'Partial payload reports truncation',
+        PassedTests, TotalTests);
     finally
       PktStream.Free;
     end;
