@@ -17,7 +17,7 @@ Anvil is a Git-compatible distributed version control engine and content-address
                                        |
 +-----------------------------------------------------------------------------+
 |                             Core Storage & Wire                             |
-|   Staging Cache (dircache) | Reference Manager | Git Smart Wire Protocol    |
+|   Staging Cache (dircache) | Reference Manager | Stream Protocol (experimental)|
 |   (Binary Index Format v2) | (Packed-Refs & Log)| (Pkt-Line & Sideband-64k)  |
 +-----------------------------------------------------------------------------+
                                        |
@@ -39,7 +39,7 @@ Anvil is a Git-compatible distributed version control engine and content-address
 1. **Deterministic Content-Addressability**: All stored filesystem artifacts (blobs, trees, commits, tags) are keyed by their cryptographic digest. Changing a single byte in any file produces a completely distinct identifier and cascades up the root tree.
 2. **Explicit Memory Control**: Built with Free Pascal's `objfpc` dialect with long strings enabled, all buffers, stream pipelines, and tree node structures are allocated deterministically without garbage collection pauses or background thread interruptions.
 3. **Dual Hash Agility**: Full support for both 160-bit SHA-1 (standard Git legacy compatibility) and 256-bit SHA-256 (modern collision-resistant repositories), abstracted behind the uniform `TObjectId` record.
-4. **Git Binary Wire Compatibility**: Native support for pkt-line framing, sideband-64k multiplexed progress and error streams, and smart HTTP / SSH capability negotiation.
+4. **Experimental stream synchronization**: Native pkt-line framing, sideband-64k-shaped records and an Anvil-to-Anvil pack/index bundle. No smart HTTP, SSH or external Git handshake is verified.
 
 ---
 
@@ -154,9 +154,9 @@ The DAG subsystem (`src/dag`) manages commit graph histories:
 
 ---
 
-## 7. Git Smart Wire Protocol
+## 7. Experimental Stream Synchronization
 
-The networking protocol layer (`src/protocol`) implements the native Git Smart Protocol:
+The stream layer (`src/protocol`) implements selected Git-shaped framing primitives and a custom Anvil-to-Anvil synchronization exchange:
 - **Pkt-Line Framing** (`anvil_pktline.pas`): 4-character hex length-prefixed chunks (`000ahello\n`), flush packets (`0000`), delimiter packets (`0001`), and response end packets (`0002`).
-- **Sideband-64k Multiplexing** (`anvil_sideband.pas`): Channels binary packfile data (channel 1), human progress updates (channel 2), and severe diagnostic errors (channel 3) over a single duplex byte stream.
-- **Smart Wire Client & Server** (`anvil_wire_client.pas`, `anvil_wire_server.pas`): Full handshake lifecycle supporting reference advertisement, `want`/`have` object set negotiation, common ancestor discovery, and delta packfile streaming.
+- **Sideband-64k Multiplexing** (`anvil_pktline.pas`): Channels binary packfile data (channel 1), human progress updates (channel 2), and severe diagnostic errors (channel 3) over a single duplex byte stream.
+- **Stream Client & Server** (`anvil_wire_client.pas`, `anvil_wire_server.pas`): reference advertisement, `want`/`have`-shaped requests, reachable object selection, and pack/index bundle exchange. The bundle consists of two big-endian 32-bit lengths followed by the pack bytes and index bytes. Fetch uses channel-1 framed bundle chunks; push writes the bundle directly after the reference-command flush. This is a project-specific format, not the Git wire pack stream. Tests drive the client and server sequentially with memory streams, not a live duplex Git process. Remote CLI commands, smart HTTP/SSH transports, transport-level negotiation and external Git interoperability remain unimplemented or unverified.

@@ -104,29 +104,20 @@ For modified files:
 
 ---
 
-## 3. Anatomy of `anvil push`
+## 3. Anatomy of the experimental stream push
 
-When pushing to a remote Git server:
+The Pascal library has stream-level client and server methods. The CLI does not expose a remote push command. The integration fixture in `tests/unit/test_protocol.pas` drives the exchange sequentially via memory streams:
 
 ```
-[ Client ]                                                   [ Remote Server ]
-    |                                                                |
-    | --- pkt-line: git-receive-pack /repo.git --------------------> |
-    | <--- pkt-line: ref advertisement & capabilities -------------- |
-    |                                                                |
-    | --- pkt-line: old_hash new_hash refs/heads/main -------------> |
-    | --- pkt-line: flush-pkt (0000) ------------------------------> |
-    |                                                                |
-    | [ Delta Compactor: Pack required commits, trees, blobs ]       |
-    |                                                                |
-    | === Sideband channel 1: Contiguous .pack byte stream ========> |
-    | <=== Sideband channel 2: Human progress updates ============== |
-    |                                                                |
-    | <--- pkt-line: unpack ok / ok refs/heads/main ---------------- |
+TWireServer.ServiceReceivePack(empty request, advertisement)
+TWireClient.Push(advertisement, command + bundle request)
+TWireServer.ServiceReceivePack(request, status response)
+Verify server object database and reference directly
 ```
 
-1. **Handshake**: Client initiates connection and negotiates protocol capabilities (`report-status`, `sideband-64k`, `ofs-delta`).
-2. **Ref Negotiation**: Server advertises current remote heads. Client calculates missing object set using DAG reachability traversal ($Target \setminus Remote$).
-3. **Pack Generation**: Client packs all missing commits, trees, and blobs into a temporary in-memory packfile, applying byte-level delta compression to shared bases.
-4. **Multiplexed Transfer**: The pack stream is framed inside sideband packets (`[4-hex-len][0x01][pack_chunk]`) and piped to the remote server.
-5. **Atomic Ref Update**: Remote server unpacks the stream, verifies SHA-1 checksums, and updates branch pointers.
+1. The server advertises its references with pkt-line framing; the client emits the old/new object IDs and requested ref.
+2. The client builds pack and index files from its commit-walker/object traversal, then writes an eight-byte length prefix followed by the pack and index bytes.
+3. The server reads the supplied stream into a buffer, installs the custom bundle and refreshes its object database. It compares nonzero expected old reference IDs before applying reference operations.
+4. The server emits a status report. The loopback fixture verifies the pushed commit, tree, blob and final reference in the server database.
+
+This custom bundle includes an index alongside its pack, unlike native Git wire transfer. The push method does not use sideband framing; the fetch direction does use channel-1 chunks containing the custom bundle. The tests do not establish external Git process interoperability, SSH/HTTP/TCP connections, full capability negotiation, end-to-end atomic reference transactions or verification of every received checksum. Those are separate engineering and acceptance requirements, not completed transport features.
