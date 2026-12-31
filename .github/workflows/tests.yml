@@ -29,3 +29,6 @@ jobs:
         env:
           PYTHONPATH: bindings/python
         run: python3 -m unittest discover -s bindings/python/tests
+
+      - name: Verify benchmark measurement contract
+        run: python3 benchmarks/check_measurements.py

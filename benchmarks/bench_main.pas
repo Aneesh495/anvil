@@ -22,6 +22,7 @@ uses
 const
   BENCH_SEPARATOR = '--------------------------------------------------------------------------------';
   BENCH_DATA_SIZE = 32 * 1024 * 1024; { 32 MB buffer for crypto throughput }
+  MIN_SAMPLE_SECONDS = 1.0;
 
 type
   TBenchmarkTimer = record
@@ -46,10 +47,7 @@ var
 begin
   Timer.StopTime := GetTickCountMs;
   ElapsedMs := Timer.StopTime - Timer.StartTime;
-  if ElapsedMs = 0 then
-    Result := 0.001
-  else
-    Result := ElapsedMs / 1000.0;
+  Result := ElapsedMs / 1000.0;
 end;
 
 procedure PrintHeader(const SectionTitle: string);
@@ -64,6 +62,11 @@ procedure PrintMetric(const BenchmarkName: string; const OpsOrBytes: Double; con
 var
   Throughput: Double;
 begin
+  if ElapsedSec < 0.1 then
+  begin
+    Writeln(Format('  %-35s: %8.3f s | insufficient timer resolution', [BenchmarkName, ElapsedSec]));
+    Exit;
+  end;
   Throughput := OpsOrBytes / ElapsedSec;
   Writeln(Format('  %-35s: %8.3f s | %10.2f %s', [BenchmarkName, ElapsedSec, Throughput, UnitStr]));
 end;
@@ -134,6 +137,7 @@ var
   Elapsed: Double;
   MyersOps: TDiffLineArray;
   PatienceOps: TDiffLineArray;
+  Samples: Int64;
 const
   LINE_COUNT = 3000;
 begin
@@ -155,15 +159,23 @@ begin
 
   { Myers O(ND) Algorithm }
   StartTimer(Timer);
-  MyersOps := MyersDiffStrings(DocA, DocB);
-  Elapsed := StopTimer(Timer);
-  PrintMetric('Myers O(ND) SES Diff', LINE_COUNT, Elapsed, 'lines/s');
+  Samples := 0;
+  repeat
+    MyersOps := MyersDiffStrings(DocA, DocB);
+    Inc(Samples);
+    Elapsed := StopTimer(Timer);
+  until Elapsed >= MIN_SAMPLE_SECONDS;
+  PrintMetric('Myers O(ND) SES Diff', Samples * LINE_COUNT, Elapsed, 'lines/s');
 
   { Patience Diff Algorithm }
   StartTimer(Timer);
-  PatienceOps := PatienceDiffStrings(DocA, DocB);
-  Elapsed := StopTimer(Timer);
-  PrintMetric('Patience Unique-Line Diff', LINE_COUNT, Elapsed, 'lines/s');
+  Samples := 0;
+  repeat
+    PatienceOps := PatienceDiffStrings(DocA, DocB);
+    Inc(Samples);
+    Elapsed := StopTimer(Timer);
+  until Elapsed >= MIN_SAMPLE_SECONDS;
+  PrintMetric('Patience Unique-Line Diff', Samples * LINE_COUNT, Elapsed, 'lines/s');
 end;
 
 { ============================================================================ }
@@ -182,6 +194,7 @@ var
   Blob: TBlobObject;
   ReadObj: TAnvilObject;
   Payload: string;
+  Samples: Int64;
 const
   OBJECT_COUNT = 1500;
 begin
@@ -208,15 +221,42 @@ begin
     Elapsed := StopTimer(Timer);
     PrintMetric('Loose Object Ingestion', OBJECT_COUNT, Elapsed, 'objects/s');
 
-    { Benchmark Loose Object Reads & Unpacking }
+    { All written objects fit the 2,048-entry database cache. Measure this
+      path separately; no claim of physical disk IO. }
     StartTimer(Timer);
-    for I := 0 to OBJECT_COUNT - 1 do
-    begin
-      ReadObj := Odb.ReadObject(ObjectIds[I]);
-      ReadObj.Free;
-    end;
-    Elapsed := StopTimer(Timer);
-    PrintMetric('Loose Object Read & Hydration', OBJECT_COUNT, Elapsed, 'objects/s');
+    Samples := 0;
+    repeat
+      for I := 0 to OBJECT_COUNT - 1 do
+      begin
+        ReadObj := Odb.ReadObject(ObjectIds[I]);
+        ReadObj.Free;
+      end;
+      Inc(Samples, OBJECT_COUNT);
+      Elapsed := StopTimer(Timer);
+    until Elapsed >= MIN_SAMPLE_SECONDS;
+    PrintMetric('Warm ODB Cache Read', Samples, Elapsed, 'objects/s');
+
+    { Reopen a fresh database on each pass so the internal object cache
+      starts empty. The OS page cache remains uncontrolled; construction
+      and cleanup are included in the measured interval. }
+    FreeAndNil(Odb);
+    StartTimer(Timer);
+    Samples := 0;
+    repeat
+      Odb := TObjectDatabase.Create(OdbPath);
+      try
+        for I := 0 to OBJECT_COUNT - 1 do
+        begin
+          ReadObj := Odb.ReadObject(ObjectIds[I]);
+          ReadObj.Free;
+        end;
+      finally
+        FreeAndNil(Odb);
+      end;
+      Inc(Samples, OBJECT_COUNT);
+      Elapsed := StopTimer(Timer);
+    until Elapsed >= MIN_SAMPLE_SECONDS;
+    PrintMetric('Fresh ODB Loose Object Read', Samples, Elapsed, 'objects/s');
 
   finally
     Odb.Free;
@@ -244,6 +284,8 @@ var
   LcaFinder: TLcaFinder;
   LcaResult: TObjectId;
   WalkId: TObjectId;
+  Samples: Int64;
+  PairIndex: Integer;
 const
   DAG_COMMIT_COUNT = 800;
 begin
@@ -285,30 +327,39 @@ begin
     end;
 
     { Benchmark Full Topological History Walk }
-    Walker := TCommitWalker.Create(Odb, csoTopological);
-    try
-      Walker.Push(CommitList[DAG_COMMIT_COUNT - 1]);
-
-      StartTimer(Timer);
-      Count := 0;
-      while Walker.Next(WalkId) do
-        Inc(Count);
+    StartTimer(Timer);
+    Samples := 0;
+    repeat
+      Walker := TCommitWalker.Create(Odb, csoTopological);
+      try
+        Walker.Push(CommitList[DAG_COMMIT_COUNT - 1]);
+        Count := 0;
+        while Walker.Next(WalkId) do
+          Inc(Count);
+        if Count <> DAG_COMMIT_COUNT then
+          raise Exception.Create('Incomplete synthetic history walk');
+        Inc(Samples, Count);
+      finally
+        Walker.Free;
+      end;
       Elapsed := StopTimer(Timer);
-      PrintMetric('Topological History Walk', Count, Elapsed, 'commits/s');
-    finally
-      Walker.Free;
-    end;
+    until Elapsed >= MIN_SAMPLE_SECONDS;
+    PrintMetric('Topological History Walk', Samples, Elapsed, 'commits/s');
 
     { Benchmark LCA Resolution }
     LcaFinder := TLcaFinder.Create(Odb);
     try
       StartTimer(Timer);
-      for I := 1 to 50 do
-      begin
-        LcaFinder.FindBestMergeBase(CommitList[DAG_COMMIT_COUNT - 1], CommitList[DAG_COMMIT_COUNT - 50], LcaResult);
-      end;
-      Elapsed := StopTimer(Timer);
-      PrintMetric('Lowest Common Ancestor Resolution', 50, Elapsed, 'resolutions/s');
+      Samples := 0;
+      repeat
+        { Vary the ancestor distance over the entire synthetic history. }
+        PairIndex := Samples mod (DAG_COMMIT_COUNT - 1);
+        if not LcaFinder.FindBestMergeBase(CommitList[DAG_COMMIT_COUNT - 1], CommitList[PairIndex], LcaResult) then
+          raise Exception.Create('Missing ancestor in synthetic history');
+        Inc(Samples);
+        Elapsed := StopTimer(Timer);
+      until Elapsed >= MIN_SAMPLE_SECONDS;
+      PrintMetric('Varied Ancestor Resolution', Samples, Elapsed, 'resolutions/s');
     finally
       LcaFinder.Free;
     end;
@@ -338,7 +389,7 @@ begin
 
     Writeln;
     Writeln(BENCH_SEPARATOR);
-    Writeln('  Benchmark execution complete. All subsystems operating within latency bounds.');
+    Writeln('  Benchmark execution complete. Results describe this synthetic run only.');
     Writeln(BENCH_SEPARATOR);
   except
     on E: Exception do

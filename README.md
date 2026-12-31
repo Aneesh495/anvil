@@ -83,19 +83,12 @@ In addition to its native CLI binary, Anvil exports a clean C ABI dynamic librar
 
 ## Micro-Benchmark Performance
 
-Micro-benchmarks executed on Apple Silicon (Free Pascal Compiler 3.2.2, `-O3` optimization):
+The benchmark runner reports measured rates for synthetic crypto, diff, loose-object storage and commit-history workloads. The earlier fixed throughput table is withdrawn: the former millisecond floor and warm internal object cache did not establish loose-object read performance.
 
-| Subsystem | Metric | Throughput / Latency |
-| :--- | :--- | :--- |
-| **SHA-1 Digest** | 32 MB continuous byte stream | **248.06 MB/s** |
-| **SHA-256 Digest** | 32 MB continuous byte stream | **196.32 MB/s** |
-| **CRC-32 (IEEE 802.3)** | 32 MB continuous byte stream | **376.47 MB/s** |
-| **CRC-32C (Castagnoli)**| 32 MB continuous byte stream | **410.26 MB/s** |
-| **Myers O(ND) Diff** | 3,000 lines synthetic source | **375,000 lines/s** |
-| **Patience Diff** | 3,000 lines synthetic source | **100,000 lines/s** |
-| **Loose Object Write** | Ingesting and compressing blobs | **4,761 objects/s** |
-| **Loose Object Read** | Hydrating and decompressing | **1,500,000 objects/s** |
-| **DAG History Walk** | Topological commit ordering | **400,000 commits/s** |
+- Short diff and graph workloads accumulate at least one second of measured work, reporting actual completed operations.
+- Warm database-cache reads and fresh object-database reads are separate measurements. Fresh database instances bypass the internal LRU; this does not flush the operating system's page cache and is not a cold physical-disk benchmark.
+- Single-pass measurements shorter than 100 ms report insufficient timer resolution rather than a fabricated rate. The timer is the portable millisecond monotonic counter.
+- The history is a synthetic chain with extra parent edges; varied ancestor queries exercise different distances, not an independent repository corpus.
 
 Run benchmarks locally:
 ```bash
