@@ -23,6 +23,17 @@ procedure RunProtocolTests(var PassedTests, TotalTests: Integer);
 
 implementation
 
+type
+  TChunkedMemoryStream = class(TMemoryStream)
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+  end;
+
+function TChunkedMemoryStream.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  if Count > 1 then Count := 1;
+  Result := inherited Read(Buffer, Count);
+end;
+
 procedure AssertTrue(Cond: Boolean; const Msg: string; var PassCount, TotalCount: Integer);
 begin
   Inc(TotalCount);
@@ -124,6 +135,61 @@ begin
       AssertEqualsStr('want e0f4b32189d273a749103c80', Pkt.Text, 'Want command text matches', PassedTests, TotalTests);
 
       AssertTrue(not PktStream.ReadPacket(Pkt), 'ReadPacket at EOF returns False', PassedTests, TotalTests);
+    finally
+      PktStream.Free;
+    end;
+  finally
+    MS.Free;
+  end;
+
+  { A stream can legitimately return fewer bytes than requested. }
+  MS := TChunkedMemoryStream.Create;
+  try
+    PktStream := TPktLineStream.Create(MS, False);
+    try
+      PktStream.WriteString('fragmented payload');
+      PktStream.WriteFlush;
+      MS.Position := 0;
+      if PktStream.ReadPacket(Pkt) then
+      begin
+        AssertEqualsStr('fragmented payload', Pkt.Text,
+          'Chunked stream preserves full packet payload', PassedTests, TotalTests);
+        AssertTrue(PktStream.ReadPacket(Pkt) and (Pkt.Kind = pkFlush),
+          'Chunked stream preserves next packet boundary', PassedTests, TotalTests);
+        AssertTrue(not PktStream.ReadPacket(Pkt), 'Clean chunked EOF returns False',
+          PassedTests, TotalTests);
+      end
+      else
+        AssertTrue(False, 'Chunked stream preserves full packet payload',
+          PassedTests, TotalTests);
+
+      MS.Size := 0;
+      MS.Position := 0;
+      S := '000';
+      MS.WriteBuffer(S[1], Length(S));
+      MS.Position := 0;
+      FoundMain := False;
+      try
+        PktStream.ReadPacket(Pkt);
+      except
+        on E: EPacketLineError do FoundMain := True;
+      end;
+      AssertTrue(FoundMain, 'Partial packet prefix reports truncation',
+        PassedTests, TotalTests);
+
+      MS.Size := 0;
+      MS.Position := 0;
+      S := '0008ab';
+      MS.WriteBuffer(S[1], Length(S));
+      MS.Position := 0;
+      FoundMain := False;
+      try
+        PktStream.ReadPacket(Pkt);
+      except
+        on E: EPacketLineError do FoundMain := True;
+      end;
+      AssertTrue(FoundMain, 'Partial payload reports truncation',
+        PassedTests, TotalTests);
     finally
       PktStream.Free;
     end;
