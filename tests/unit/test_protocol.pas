@@ -540,6 +540,44 @@ begin
 
         CliRefMgr.SetReference('refs/heads/feature', NewCommitId);
 
+        { A push acknowledgement is only complete after the requested ref's
+          exact status and packet terminator. These are local scripted streams. }
+        for I := 0 to 5 do
+        begin
+          SrvToClient := TMemoryStream.Create;
+          DummyOut := TMemoryStream.Create;
+          try
+            PktStream := TPktLineStream.Create(SrvToClient, False);
+            try
+              PktStream.WriteString(ObjectIdToHex(CommitId) + ' refs/heads/main');
+              PktStream.WriteFlush;
+              case I of
+                0, 2: PktStream.WriteString('ok refs/heads/feature');
+                1: PktStream.WriteString('ok refs/heads/unrelated');
+                3: begin
+                     PktStream.WriteString('ok refs/heads/feature');
+                     PktStream.WriteString('ng refs/heads/feature refused');
+                   end;
+                4: PktStream.WriteString('ng refs/heads/feature refused');
+                5: PktStream.WriteString('ok refs/heads/feature extra');
+              end;
+              if I <> 2 then PktStream.WriteFlush;
+            finally
+              PktStream.Free;
+            end;
+            SrvToClient.Position := 0;
+            ClientRes := Client.Push(SrvToClient, DummyOut, 'refs/heads/feature', 'refs/heads/feature');
+            AssertTrue(ClientRes.Success = (I = 0),
+              'Push status is correlated and terminal ' + IntToStr(I), PassedTests, TotalTests);
+            if I <> 0 then
+              AssertTrue(ClientRes.ErrorMessage <> '', 'Rejected push has error detail ' + IntToStr(I),
+                PassedTests, TotalTests);
+          finally
+            SrvToClient.Free;
+            DummyOut.Free;
+          end;
+        end;
+
         { Phase 1: Server advertises its refs into SrvToClient }
         ClientToSrv := TMemoryStream.Create;
         SrvToClient := TMemoryStream.Create;
