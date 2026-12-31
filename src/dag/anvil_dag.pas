@@ -55,6 +55,7 @@ type
 
     FYieldQueue: array of TDagNode;
     FYieldCount: Integer;
+    FYieldHead: Integer;
     FInitialized: Boolean;
 
     function GetOrCreateNode(const Id: TObjectId): TDagNode;
@@ -105,6 +106,7 @@ begin
   SetLength(FExcludeIds, 0);
   SetLength(FYieldQueue, 0);
   FYieldCount := 0;
+  FYieldHead := 0;
   FInitialized := False;
 end;
 
@@ -170,6 +172,7 @@ begin
     Inc(Head);
 
     Node := GetOrCreateNode(CurrId);
+    if Node.Hidden then Continue;
     Node.Hidden := True;
 
     for I := 0 to Length(Node.Parents) - 1 do
@@ -250,14 +253,66 @@ end;
 
 procedure TCommitWalker.InitializeWalk;
 var
-  I, J, BestIdx: Integer;
+  I, J, ReadyCount, Produced: Integer;
   Node, PNode: TDagNode;
-  Queue: array of TDagNode;
+  Queue, Ready: array of TDagNode;
   QHead, QTail: Integer;
   Curr: TDagNode;
   TmpNode: TDagNode;
+
+  function Before(A, B: TDagNode): Boolean;
+  begin
+    if A.CommitTime <> B.CommitTime then
+      Exit(A.CommitTime > B.CommitTime);
+    Result := ObjectIdToHex(A.Id) < ObjectIdToHex(B.Id);
+  end;
+
+  procedure PushReady(A: TDagNode);
+  var K, Parent: Integer;
+  begin
+    K := ReadyCount;
+    Inc(ReadyCount);
+    while K > 0 do
+    begin
+      Parent := (K - 1) div 2;
+      if not Before(A, Ready[Parent]) then Break;
+      Ready[K] := Ready[Parent];
+      K := Parent;
+    end;
+    Ready[K] := A;
+  end;
+
+  function PopReady: TDagNode;
+  var K, Child: Integer;
+      Last: TDagNode;
+  begin
+    Result := Ready[0];
+    Dec(ReadyCount);
+    if ReadyCount = 0 then Exit;
+    Last := Ready[ReadyCount];
+    K := 0;
+    while K * 2 + 1 < ReadyCount do
+    begin
+      Child := K * 2 + 1;
+      if (Child + 1 < ReadyCount) and Before(Ready[Child + 1], Ready[Child]) then
+        Inc(Child);
+      if not Before(Ready[Child], Last) then Break;
+      Ready[K] := Ready[Child];
+      K := Child;
+    end;
+    Ready[K] := Last;
+  end;
+
 begin
   if FInitialized then Exit;
+  { Configuration changes rebuild the induced graph from a clean state. }
+  for I := 0 to FNodeList.Count - 1 do
+  begin
+    TDagNode(FNodeList[I]).Visited := False;
+    TDagNode(FNodeList[I]).Hidden := False;
+    TDagNode(FNodeList[I]).InDegree := 0;
+  end;
+  FYieldHead := 0;
 
   { 1. Mark all excluded ancestors as hidden }
   for I := 0 to Length(FExcludeIds) - 1 do
@@ -271,9 +326,11 @@ begin
   for I := 0 to Length(FIncludeIds) - 1 do
   begin
     Node := GetOrCreateNode(FIncludeIds[I]);
-    if not Node.Visited then
+    if not Node.Visited and not Node.Hidden then
     begin
       Node.Visited := True;
+      if QTail >= Length(Queue) then
+        SetLength(Queue, Length(Queue) * 2 + 16);
       Queue[QTail] := Node;
       Inc(QTail);
     end;
@@ -298,6 +355,7 @@ begin
     for I := 0 to Length(Curr.Parents) - 1 do
     begin
       PNode := GetOrCreateNode(Curr.Parents[I]);
+      if PNode.Hidden then Continue;
       Inc(PNode.InDegree);
       if not PNode.Visited then
       begin
@@ -344,19 +402,28 @@ begin
     end;
     csoTopological:
     begin
-      { Kahn's algorithm or in-degree ordering }
-      for I := 0 to FYieldCount - 2 do
+      { Child-to-parent edges: a node is ready only when every visible
+        child has been emitted. Timestamp ranks only the ready frontier. }
+      SetLength(Ready, FYieldCount);
+      ReadyCount := 0;
+      for I := 0 to FYieldCount - 1 do
+        if FYieldQueue[I].InDegree = 0 then PushReady(FYieldQueue[I]);
+      Produced := 0;
+      while ReadyCount > 0 do
       begin
-        for J := I + 1 to FYieldCount - 1 do
+        Curr := PopReady;
+        FYieldQueue[Produced] := Curr;
+        Inc(Produced);
+        for I := 0 to High(Curr.Parents) do
         begin
-          if FYieldQueue[I].CommitTime < FYieldQueue[J].CommitTime then
-          begin
-            TmpNode := FYieldQueue[I];
-            FYieldQueue[I] := FYieldQueue[J];
-            FYieldQueue[J] := TmpNode;
-          end;
+          PNode := GetOrCreateNode(Curr.Parents[I]);
+          if PNode.Hidden then Continue;
+          Dec(PNode.InDegree);
+          if PNode.InDegree = 0 then PushReady(PNode);
         end;
       end;
+      if Produced <> FYieldCount then
+        raise ECorruptObject.Create('Commit history contains a cycle');
     end;
   end;
 
@@ -395,12 +462,10 @@ begin
   if not FInitialized then
     InitializeWalk;
 
-  while FYieldCount > 0 do
+  while FYieldHead < FYieldCount do
   begin
-    Node := FYieldQueue[0];
-    { Pop from front }
-    Move(FYieldQueue[1], FYieldQueue[0], (FYieldCount - 1) * SizeOf(TDagNode));
-    Dec(FYieldCount);
+    Node := FYieldQueue[FYieldHead];
+    Inc(FYieldHead);
 
     { Check path filter if configured }
     if FPathFilter <> '' then
@@ -457,6 +522,7 @@ begin
   SetLength(FExcludeIds, 0);
   FPathFilter := '';
   FYieldCount := 0;
+  FYieldHead := 0;
   FInitialized := False;
 end;
 
