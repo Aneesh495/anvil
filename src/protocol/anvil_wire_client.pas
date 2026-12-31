@@ -411,20 +411,33 @@ begin
       Walker.Free;
     end;
 
-    { 5. Read status report from server }
-    while InPkt.ReadPacket(Pkt) and (Pkt.Kind <> pkFlush) do
-    begin
-      Line := Pkt.Text;
-      if Copy(Line, 1, 3) = 'ok ' then
+    { 5. Read exactly one status for the command sent above, then the flush.
+      An acknowledgement for another ref or an incomplete report must not
+      be interpreted as a successful push. }
+    try
+      if not InPkt.ReadPacket(Pkt) or (Pkt.Kind <> pkData) then
       begin
-        Result.Success := True;
-        Exit;
-      end
-      else if Copy(Line, 1, 3) = 'ng ' then
-      begin
-        Result.ErrorMessage := Line;
+        Result.ErrorMessage := 'Missing push status';
         Exit;
       end;
+      Line := Pkt.Text;
+      if (Line <> 'ok ' + RemoteRefName) and
+         (Copy(Line, 1, Length(RemoteRefName) + 4) <> 'ng ' + RemoteRefName + ' ') then
+      begin
+        Result.ErrorMessage := 'Invalid push status for requested reference';
+        Exit;
+      end;
+      if not InPkt.ReadPacket(Pkt) or (Pkt.Kind <> pkFlush) then
+      begin
+        Result.ErrorMessage := 'Incomplete or duplicate push status report';
+        Exit;
+      end;
+      Result.Success := Line = 'ok ' + RemoteRefName;
+      if not Result.Success then
+        Result.ErrorMessage := Line;
+    except
+      on E: EPacketLineError do
+        Result.ErrorMessage := E.Message;
     end;
 
   finally
