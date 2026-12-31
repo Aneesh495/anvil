@@ -65,6 +65,10 @@ var
   RenameDetector: TRenameDetector;
   PatchGen: TPatchGenerator;
   I, InsCount, DelCount, KeepCount: Integer;
+  LinesA, LinesB: TStringArray;
+  PatienceObj: TPatienceDiff;
+  Exact: Boolean;
+  Reconstructed: string;
 begin
   Writeln('=== Running Difference and Patch Test Suite ===');
 
@@ -107,6 +111,44 @@ begin
       KeepCount := 1;
   end;
   AssertTrue(KeepCount = 1, 'Patience diff anchors on untouched procedure Process', PassedTests, TotalTests);
+
+  { Independent anchor trace: all lines unique and unchanged. }
+  SetLength(LinesA, 1024);
+  SetLength(LinesB, 1024);
+  for I := 0 to High(LinesA) do
+  begin
+    LinesA[I] := 'line-' + IntToStr(I);
+    LinesB[I] := LinesA[I];
+  end;
+  PatienceObj := TPatienceDiff.Create(LinesA, LinesB);
+  try
+    PatienceResult := PatienceObj.ComputeDiff;
+    Exact := Length(PatienceResult) = Length(LinesA);
+    for I := 0 to High(PatienceResult) do
+      if (PatienceResult[I].Op <> eoKeep) or
+         (PatienceResult[I].OldLineNo <> I + 1) or
+         (PatienceResult[I].NewLineNo <> I + 1) or
+         (I > High(LinesA)) or (PatienceResult[I].Text <> LinesA[I]) then
+        Exact := False;
+    AssertTrue(Exact, 'Patience unique anchor sequence exactly matches all original lines', PassedTests, TotalTests);
+    Writeln('  Patience anchor position reads: ', PatienceObj.AnchorPositionReads);
+    AssertTrue(PatienceObj.AnchorPositionReads <= 1024,
+      'Patience anchors use recorded unique positions instead of repeated scans', PassedTests, TotalTests);
+  finally
+    PatienceObj.Free;
+  end;
+
+  { Case variants are distinct lines, including in the presence of duplicates. }
+  PatienceResult := PatienceDiffStrings('A'#10'x'#10'x'#10'B', 'a'#10'x'#10'x'#10'B');
+  Reconstructed := '';
+  for I := 0 to High(PatienceResult) do
+    if PatienceResult[I].Op <> eoDelete then
+    begin
+      if Reconstructed <> '' then Reconstructed := Reconstructed + #10;
+      Reconstructed := Reconstructed + PatienceResult[I].Text;
+    end;
+  AssertEquals('a'#10'x'#10'x'#10'B', Reconstructed,
+    'Patience edits reconstruct case-sensitive target exactly', PassedTests, TotalTests);
 
   { Test 3: Tree-to-Tree Difference Engine }
   TestDir := JoinPaths(ExtractFilePath(ParamStr(0)), 'tmp_diff_test');

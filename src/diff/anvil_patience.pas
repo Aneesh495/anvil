@@ -33,6 +33,7 @@ type
   private
     FLinesA: TStringArray;
     FLinesB: TStringArray;
+    FAnchorPositionReads: Int64;
     function FindUniqueMatches(AStart, AEnd, BStart, BEnd: Integer): TPatienceMatchArray;
     function ComputeLIS(const Matches: array of TPatienceMatch): TPatienceMatchArray;
     procedure RecursiveDiff(AStart, AEnd, BStart, BEnd: Integer; var Output: TDiffLineArray; var OutCount: Integer);
@@ -40,6 +41,7 @@ type
     constructor Create(const TextA, TextB: string); overload;
     constructor Create(const LinesA, LinesB: TStringArray); overload;
     function ComputeDiff: TDiffLineArray;
+    property AnchorPositionReads: Int64 read FAnchorPositionReads;
   end;
 
 function PatienceDiffStrings(const TextA, TextB: string): TDiffLineArray;
@@ -118,6 +120,7 @@ begin
       Line := MatchList[I].Text;
       for IdxB := BStart to BEnd - 1 do
       begin
+        Inc(FAnchorPositionReads);
         if FLinesB[IdxB] = Line then
         begin
           MatchList[I].LineB := IdxB;
@@ -272,6 +275,7 @@ begin
   Result := nil;
   SetLength(Result, Length(FLinesA) + Length(FLinesB) + 16);
   OutCount := 0;
+  FAnchorPositionReads := 0;
   RecursiveDiff(0, Length(FLinesA), 0, Length(FLinesB), Result, OutCount);
   SetLength(Result, OutCount);
 end;
