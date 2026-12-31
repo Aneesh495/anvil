@@ -484,6 +484,36 @@ begin
           DummyOut.Free;
         end;
 
+        { A known local target is a valid no-op only with complete framing. }
+        for I := 0 to 2 do
+        begin
+          SrvToClient := TMemoryStream.Create;
+          DummyOut := TMemoryStream.Create;
+          try
+            PktStream := TPktLineStream.Create(SrvToClient, False);
+            try
+              PktStream.WriteString(ObjectIdToHex(CommitId) + ' refs/heads/main');
+              PktStream.WriteFlush;
+              if I = 1 then PktStream.WriteString('invalid acknowledgement')
+              else PktStream.WriteString('NAK');
+              if I <> 2 then PktStream.WriteFlush;
+            finally
+              PktStream.Free;
+            end;
+            SrvToClient.Position := 0;
+            ClientRes := Client.Fetch(SrvToClient, DummyOut, 'main', 'refs/remotes/origin/main');
+            AssertTrue(ClientRes.Success = (I = 0),
+              'Known target still requires acknowledgement and terminator ' + IntToStr(I),
+              PassedTests, TotalTests);
+            AssertTrue(CliRefMgr.Resolve('refs/remotes/origin/main', NewCommitId) and
+              ObjectIdEqual(CommitId, NewCommitId), 'Known tracking ref remains intact',
+              PassedTests, TotalTests);
+          finally
+            SrvToClient.Free;
+            DummyOut.Free;
+          end;
+        end;
+
         { Step 4C: Full Loopback Push - Client creates new commit and pushes to server }
         BlobData := 'const ENGINE_VERSION = "1.0.0";'#10;
         BlobId := CliODB.WriteObjectRaw(otBlob, @BlobData[1], Length(BlobData));
